@@ -1,0 +1,23 @@
+Types: deb
+URIs: https://mirror.hetzner.com/debian/packages
+Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://mirror.hetzner.com/debian/security
+Suites: {{ ansible_distribution_release }}-security
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: {{ ansible_distribution_release }}-security
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg

@@ -57,3 +57,9 @@ sysctl_config:
   net.ipv4.tcp_congestion_control: bbr
 
 base_systemd_generators_dir: /etc/systemd/system-generators
+
+# raspbian has no deb822 template yet, it keeps the one-line sources.list
+base_apt_deb822: >-
+  {{ (ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24)
+  or (ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 13
+  and base_apt_repo_zone != "raspbian") }}

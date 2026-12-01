@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - base - apt warned about sources configured multiple times on Debian 13 (the one-line ``/etc/apt/sources.list`` written by the role duplicated the Hetzner image's deb822 sources) and on Ubuntu >= 24 upgraded from older releases (the old ``sources.list`` was kept next to ``ubuntu.sources``, sometimes still pointing at the previous release). Debian >= 13 now gets deb822 ``debian.sources`` like Ubuntu >= 24, and on both ``/etc/apt/sources.list`` and the Hetzner image's ``hetzner-mirror.sources`` and ``hetzner-security-mirror.sources`` are removed. raspbian keeps the one-line ``sources.list``.

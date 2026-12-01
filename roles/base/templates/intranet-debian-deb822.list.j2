@@ -1,0 +1,9 @@
+Types: deb
+URIs: {{ base_customer_mirror_protocol }}://{{ base_customer_mirror }}/debian
+Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+
+Types: deb
+URIs: {{ base_customer_mirror_protocol }}://{{ base_customer_mirror }}/debian-security
+Suites: {{ ansible_distribution_release }}-security
+Components: {{ base_apt_repo_debian_components | join (' ') }}

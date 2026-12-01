@@ -1,0 +1,11 @@
+Types: deb
+URIs: http://debian-archive.trafficmanager.net/debian
+Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://debian-archive.trafficmanager.net/debian-security
+Suites: {{ ansible_distribution_release }}-security
+Components: {{ base_apt_repo_debian_components | join (' ') }}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg

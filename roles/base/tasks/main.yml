@@ -6,8 +6,7 @@
 
 ## apt
 - name: Apt - install zone and distro specific apt sources.list
-  when:
-    - ansible_distribution != "Ubuntu" or (ansible_distribution_major_version | int) < 24
+  when: not (base_apt_deb822 | bool)
   ansible.builtin.template:
     src: "{{ base_apt_repo_zone }}-{{ ansible_distribution | lower }}.list.j2"
     dest: /etc/apt/sources.list
@@ -25,12 +24,24 @@
     state: absent
   notify: Update apt cache
 
-- name: Apt - install zone and distro specific apt sources.list for Ubuntu >= 24
-  when:
-    - ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24
+- name: Apt - install zone and distro specific deb822 apt sources for Ubuntu >= 24 and Debian >= 13
+  when: base_apt_deb822 | bool
   ansible.builtin.template:
     src: "{{ base_apt_repo_zone }}-{{ ansible_distribution | lower }}-deb822.list.j2"
-    dest: /etc/apt/sources.list.d/ubuntu.sources
+    dest: "/etc/apt/sources.list.d/{{ ansible_distribution | lower }}.sources"
+  notify: Update apt cache
+
+- name: Apt - remove sources that duplicate the deb822 sources
+  # sources.list is left over from release upgrades or written by older versions of this role,
+  # the hetzner-*.sources come with the Hetzner images; apt warns about every duplicate
+  when: base_apt_deb822 | bool
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/sources.list
+    - /etc/apt/sources.list.d/hetzner-mirror.sources
+    - /etc/apt/sources.list.d/hetzner-security-mirror.sources
   notify: Update apt cache
 
 - name: Apt - set /etc/hosts when no dns is available
