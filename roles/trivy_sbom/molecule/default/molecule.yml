@@ -24,9 +24,6 @@ platforms:
   - name: trivy-sbom-debian-13 # Trixie
     image: debian-13
     server_type: cx23
-  - name: trivy-sbom-debian-13 # Trixie
-    image: debian-13
-    server_type: cx23
 provisioner:
   name: ansible
   env:

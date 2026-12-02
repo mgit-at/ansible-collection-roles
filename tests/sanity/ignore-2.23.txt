@@ -1,2 +1,5 @@
 roles/base/files/ethtool-setringmax.awk shebang # See https://github.com/ansible/ansible/issues/76612
 roles/interfaces2networkd/files/interfaces2networkd/__init__.py shebang # hackarround for having a module for unit tests that gets deployed as binary
+roles/trivy_sbom/files/trivy-sbom-images shebang # shell script installed on the host, not a module
+roles/trivy_sbom/templates/trivy-sbom-scan.sh.j2 shebang # shell script installed on the host, not a module
+roles/trivy_sbom/templates/trivy-sbom-upload.sh.j2 shebang # shell script installed on the host, not a module
