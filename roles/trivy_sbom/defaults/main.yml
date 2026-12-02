@@ -1,0 +1,48 @@
+---
+# Host SBOM for Dependency-Track: Trivy writes a CycloneDX SBOM of the root filesystem and a
+# daily timer uploads it to the host's own project.
+
+# Installed from the GitHub release: the Trivy apt repository only carries the newest version.
+# renovate: datasource=github-releases depName=aquasecurity/trivy extractVersion=^v(?<version>.*)$
+trivy_sbom_version: 0.76.2
+
+# Dependency-Track, e.g. https://dt.example.com
+trivy_sbom_dt_url: ""
+# login that may manage projects, teams and service accounts
+trivy_sbom_dt_user: ""
+trivy_sbom_dt_password: ""
+# An upload key made elsewhere, for hosts whose playbooks get no Dependency-Track login: the role
+# then only installs it and manages no projects, teams or keys (and so no apps or local images).
+trivy_sbom_upload_key: ""
+
+# collection project (UUID) of the customer the host belongs to
+trivy_sbom_parent_uuid: ""
+# name of the host's collection; the upload goes to its child <collection>/<source>
+trivy_sbom_project: "{{ inventory_hostname }}"
+trivy_sbom_source: host
+# add auto-patched or maintenance-window; only set when the projects are created
+trivy_sbom_tags:
+  - infra
+
+# Images built on this host (no registry digest), by name without tag. Each gets an SBOM made here
+# and its own project <host>/<name>, version "local", which the central image scan leaves alone.
+trivy_sbom_local_images: []
+
+# large data directories without installed software, to keep the scan short
+trivy_sbom_skip_dirs: []
+# Directories holding deployments (Deployer and the like), e.g. /srv/www: each subdirectory with a
+# `current` link is an app with its own project <host>/<app>, scanned from the release the link
+# points to. The host scan leaves these subdirectories out.
+trivy_sbom_app_dirs: []
+# Apps installed without a `current` link (copied in), by directory: scanned as they are.
+trivy_sbom_plain_apps: []
+# An app's project is named after its directory; this names it after the software in it
+# instead, by directory, e.g. /srv/www: statamic
+trivy_sbom_app_names: {}
+
+# name of the host's team and service account
+trivy_sbom_identity: "host-{{ inventory_hostname }}"
+# Dependency-Track allows at most 366 days. A playbook run within the last
+# trivy_sbom_key_renew_days of a key replaces it.
+trivy_sbom_key_days: 366
+trivy_sbom_key_renew_days: 120

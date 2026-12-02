@@ -1,0 +1,120 @@
+---
+- name: Check the upload settings
+  ansible.builtin.assert:
+    that:
+      - trivy_sbom_dt_url | length > 0
+      - trivy_sbom_upload_key | length > 0 or trivy_sbom_parent_uuid | length > 0
+      - trivy_sbom_upload_key | length > 0 or trivy_sbom_dt_user | length > 0
+    fail_msg: set trivy_sbom_dt_url, and trivy_sbom_upload_key or trivy_sbom_parent_uuid and the login
+    quiet: true
+
+# their projects are made by the role, which needs the login
+- name: Check that a given upload key comes without apps or local images
+  ansible.builtin.assert:
+    that:
+      - trivy_sbom_app_dirs | length == 0
+      - trivy_sbom_plain_apps | length == 0
+      - trivy_sbom_local_images | length == 0
+    fail_msg: trivy_sbom_upload_key cannot be combined with apps or local images
+    quiet: true
+  when: trivy_sbom_upload_key | length > 0
+
+- name: Download the Trivy package
+  ansible.builtin.get_url:
+    url: "{{ trivy_sbom_release_url }}/trivy_{{ trivy_sbom_version }}_Linux-{{ trivy_sbom_arch[ansible_architecture] }}.deb"
+    checksum: "sha256:{{ trivy_sbom_release_url }}/trivy_{{ trivy_sbom_version }}_checksums.txt"
+    dest: /var/cache/trivy.deb
+    owner: root
+    group: root
+    mode: "0644"
+  register: trivy_sbom_download
+
+- name: Install Trivy
+  ansible.builtin.apt:
+    deb: /var/cache/trivy.deb
+  # in check mode the new package isn't downloaded
+  when: not (ansible_check_mode and trivy_sbom_download is changed)
+
+- name: Ensure the config directory exists
+  ansible.builtin.file:
+    path: /etc/trivy-sbom
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Manage the upload identity in Dependency-Track
+  ansible.builtin.include_tasks: identity.yml
+  when: trivy_sbom_upload_key | length == 0
+
+- name: Manage the projects of the deployed apps
+  ansible.builtin.include_tasks: apps.yml
+  when: trivy_sbom_upload_key | length == 0
+
+- name: Manage the upload key
+  ansible.builtin.include_tasks: key.yml
+  when: trivy_sbom_upload_key | length == 0
+
+- name: Configure the given upload key
+  ansible.builtin.copy:
+    content: |
+      header = "X-Api-Key: {{ trivy_sbom_upload_key }}"
+    dest: /etc/trivy-sbom/curl.conf
+    owner: root
+    group: root
+    mode: "0600"
+  when: trivy_sbom_upload_key | length > 0
+  no_log: true
+
+- name: Install the upload script
+  ansible.builtin.template:
+    src: trivy-sbom-upload.sh.j2
+    dest: /usr/local/bin/trivy-sbom-upload
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the scan script
+  ansible.builtin.template:
+    src: trivy-sbom-scan.sh.j2
+    dest: /usr/local/sbin/trivy-sbom-scan
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the image list script
+  ansible.builtin.copy:
+    src: trivy-sbom-images
+    dest: /usr/local/sbin/trivy-sbom-images
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Remove the script that scanned and uploaded as root
+  ansible.builtin.file:
+    path: /usr/local/sbin/trivy-sbom
+    state: absent
+
+- name: Install the SBOM services and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - trivy-sbom-scan.service
+    - trivy-sbom-images.service
+    - trivy-sbom.service
+    - trivy-sbom.timer
+  register: trivy_sbom_units
+
+# reload here instead of a flushed handler, which would also run the play's other handlers
+- name: Enable the SBOM timer
+  ansible.builtin.systemd:
+    name: trivy-sbom.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ trivy_sbom_units is changed }}"
+  # in check mode the units of a fresh install aren't there yet
+  when: not (ansible_check_mode and trivy_sbom_units is changed)

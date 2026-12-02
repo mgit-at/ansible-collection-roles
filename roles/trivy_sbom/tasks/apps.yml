@@ -1,0 +1,95 @@
+---
+# Each deployment under trivy_sbom_app_dirs and each of trivy_sbom_plain_apps gets a project
+# <host>/<app> below the host's
+# collection, next to the projects of its container images. The host team is mapped to these as
+# well, so the host's key reaches its own projects and nothing else. The list of apps is fixed
+# at playbook time: an app deployed later stays in the host scan until the next run.
+- name: Find the deployed apps
+  ansible.builtin.find:
+    paths: "{{ trivy_sbom_app_dirs }}"
+    patterns: current
+    file_type: link
+    recurse: true
+    depth: 2
+  register: _trivy_sbom_app_links
+  when: trivy_sbom_app_dirs | length > 0
+
+- name: Check the app names
+  ansible.builtin.assert:
+    that:
+      - _trivy_sbom_apps | select('match', '^[A-Za-z0-9._-]+$') | list == _trivy_sbom_apps
+      - _trivy_sbom_apps | unique | length == _trivy_sbom_apps | length
+    fail_msg: "app names for Dependency-Track projects must be unique and match [A-Za-z0-9._-]+: {{ _trivy_sbom_apps }}"
+    quiet: true
+
+- name: Install the list of apps
+  ansible.builtin.copy:
+    content: |
+      # managed by Ansible, mgit_at.roles.trivy_sbom
+      # one app per line, name and directory, read by trivy-sbom-scan
+      {% for name, d in _trivy_sbom_apps | zip(_trivy_sbom_app_paths) %}
+      {{ name }} {{ d }}
+      {% endfor %}
+    dest: /etc/trivy-sbom/apps
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look up the host's projects
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project/{{ _trivy_sbom_collection_uuid }}/children?pageSize=1000"
+    headers: "{{ _trivy_sbom_auth }}"
+  register: _trivy_sbom_children
+  delegate_to: localhost
+  check_mode: false
+  # in check mode a new collection isn't created
+  when: _trivy_sbom_collection_uuid | length > 0
+
+- name: Ensure the app projects exist
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ trivy_sbom_project }}/{{ item }}"
+      version: rolling
+      active: true
+      parent:
+        uuid: "{{ _trivy_sbom_collection_uuid }}"
+      tags: "{{ (trivy_sbom_tags + ['app']) | map('community.general.dict_kv', 'name') | list }}"
+    status_code: 201
+  register: _trivy_sbom_app_new
+  delegate_to: localhost
+  loop: "{{ _trivy_sbom_apps | difference(_trivy_sbom_app_projects.keys()) }}"
+  changed_when: true
+
+- name: Ensure the host team is mapped to the app projects
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/acl/mapping"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      team: "{{ _trivy_sbom_team_uuid }}"
+      project: "{{ item }}"
+    # 409: already mapped
+    status_code: [200, 409]
+  register: _trivy_sbom_app_mapping
+  delegate_to: localhost
+  loop: >-
+    {{ (_trivy_sbom_app_projects | dict2items | selectattr('key', 'in', _trivy_sbom_apps) | map(attribute='value') | list)
+    + (_trivy_sbom_app_new.results | default([]) | map(attribute='json.uuid', default='') | select | list) }}
+  changed_when: _trivy_sbom_app_mapping.status == 200
+
+- name: Remove the projects of apps that are gone
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project/{{ item.value }}"
+    method: DELETE
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: 204
+  delegate_to: localhost
+  loop: "{{ _trivy_sbom_app_projects | dict2items | rejectattr('key', 'in', _trivy_sbom_apps) }}"
+  loop_control:
+    label: "{{ item.key }}"
+  changed_when: true

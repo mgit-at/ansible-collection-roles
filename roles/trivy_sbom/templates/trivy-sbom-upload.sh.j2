@@ -1,0 +1,76 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Uploads this host's SBOM and those of its apps to Dependency-Track, run by trivy-sbom.service
+set -euo pipefail
+
+# Only the running kernel counts: packages of other installed kernels (the fallback kept after an
+# update, or a newer one waiting for the reboot) would report every kernel CVE fixed since.
+python3 - /var/cache/trivy-sbom "$(uname -r)" <<'EOF' |
+import json, os, re, sys
+
+cache, release = sys.argv[1:]
+path = cache + "/sbom.cdx.json"
+running = re.match(r"\d+\.\d+\.\d+[-+][^-]+", release).group()
+with open(path) as f:
+    bom = json.load(f)
+
+
+def other_kernel(name):
+    return re.match(r"linux-.*-\d+\.\d+\.\d+", name) and not re.search(re.escape("-" + running) + r"(-|$)", name)
+
+
+dropped = {c["bom-ref"] for c in bom["components"] if other_kernel(c["name"])}
+bom["components"] = [c for c in bom["components"] if c["bom-ref"] not in dropped]
+bom["dependencies"] = [
+    dict(d, dependsOn=[r for r in d.get("dependsOn", []) if r not in dropped])
+    for d in bom.get("dependencies", []) if d["ref"] not in dropped
+]
+
+# The images of the running containers become components of the host: Dependency-Track shows what
+# runs here, and the central image scan reads from it which digests to scan.
+images = cache + "/images.json"
+if os.path.exists(images):
+    with open(images) as f:
+        for image in map(json.loads, f):
+            tag = (image["tags"] or [":"])[0].rpartition(":")
+            component = {"type": "container", "name": tag[0] or "untagged", "version": tag[2]}
+            if image["digests"]:
+                repo, digest = image["digests"][0].split("@")
+                component["name"] = repo
+                component["purl"] = "pkg:oci/%s@%s?repository_url=%s" % (
+                    repo.rpartition("/")[2], digest.replace(":", "%3A"), repo)
+            component["bom-ref"] = component.get("purl", component["name"])
+            bom["components"].append(component)
+
+json.dump(bom, sys.stdout)
+EOF
+  curl --fail --silent --show-error --max-time 600 --output /dev/null \
+    --config "$CREDENTIALS_DIRECTORY/curl.conf" \
+    --form-string projectName={{ _trivy_sbom_upload_project | quote }} \
+    --form-string projectVersion=rolling \
+    --form 'bom=@-;filename=bom.json' \
+    {{ (trivy_sbom_dt_url ~ '/api/v1/bom') | quote }}
+{% for name in trivy_sbom_local_images %}
+
+if [ -f /var/cache/trivy-sbom/local/{{ name | quote }}.cdx.json ]; then
+  curl --fail --silent --show-error --max-time 600 --output /dev/null \
+    --config "$CREDENTIALS_DIRECTORY/curl.conf" \
+    --form-string projectName={{ (trivy_sbom_project ~ '/' ~ name) | quote }} \
+    --form-string projectVersion=local \
+    --form 'bom=@/var/cache/trivy-sbom/local/{{ name }}.cdx.json;filename=bom.json' \
+    {{ (trivy_sbom_dt_url ~ '/api/v1/bom') | quote }}
+fi
+{% endfor %}
+
+# app-<name>.cdx.json from trivy-sbom-scan, names checked by the role
+shopt -s nullglob
+for bom in /var/cache/trivy-sbom/app-*.cdx.json; do
+  app=${bom#/var/cache/trivy-sbom/app-}
+  app=${app%.cdx.json}
+  curl --fail --silent --show-error --max-time 600 --output /dev/null \
+    --config "$CREDENTIALS_DIRECTORY/curl.conf" \
+    --form-string projectName={{ trivy_sbom_project | quote }}/"$app" \
+    --form-string projectVersion=rolling \
+    --form "bom=@$bom;filename=bom.json" \
+    {{ (trivy_sbom_dt_url ~ '/api/v1/bom') | quote }}
+done

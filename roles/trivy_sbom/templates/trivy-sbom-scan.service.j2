@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Host SBOM scan with Trivy
+
+# Trivy reads the whole filesystem as root, so it gets no network and a read-only system.
+# What the scan skips is in the script.
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trivy-sbom-scan %C/trivy-sbom
+CacheDirectory=trivy-sbom
+CacheDirectoryMode=0755
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+# sockets of root services (Docker, systemd, D-Bus) would be a way out of this sandbox
+TemporaryFileSystem=/run:ro
+# root, but with the one capability that reading every file needs
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+Nice=10
+IOSchedulingClass=idle
