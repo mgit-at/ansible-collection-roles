@@ -1,0 +1,29 @@
+---
+trivy_sbom_release_url: "https://github.com/aquasecurity/trivy/releases/download/v{{ trivy_sbom_version }}"
+# release asset name per ansible_architecture
+trivy_sbom_arch:
+  x86_64: 64bit
+  aarch64: ARM64
+
+_trivy_sbom_upload_project: "{{ trivy_sbom_project }}/{{ trivy_sbom_source }}"
+_trivy_sbom_collection_uuid: "{{ _trivy_sbom_collection_new.json.uuid | default(_trivy_sbom_collection.json.uuid | default('')) }}"
+_trivy_sbom_api: "{{ trivy_sbom_dt_url }}/api"
+_trivy_sbom_auth:
+  Authorization: "Bearer {{ _trivy_sbom_login.content }}"
+_trivy_sbom_username: "{{ ('svc:' ~ trivy_sbom_identity) | urlencode }}"
+_trivy_sbom_team_uuid: >-
+  {{ _trivy_sbom_teams.json | selectattr('name', 'eq', trivy_sbom_identity) | map(attribute='uuid') | first
+  | default(_trivy_sbom_team_new.json.uuid | default('')) }}
+_trivy_sbom_old_keys: "{{ _trivy_sbom_keys.json.get('items', []) }}"
+_trivy_sbom_app_paths: >-
+  {{ (_trivy_sbom_app_links.files | default([]) | map(attribute='path') | map('dirname') | list
+  + trivy_sbom_plain_apps) | unique | sort }}
+_trivy_sbom_apps: >-
+  {% set names = [] %}{% for d in _trivy_sbom_app_paths %}{% set _ = names.append(trivy_sbom_app_names.get(d, d | basename)) %}{% endfor %}{{ names }}
+# app name -> uuid of the existing app projects, found by their tag
+_trivy_sbom_app_children: >-
+  {{ _trivy_sbom_children.json | default([]) | selectattr('tags', 'defined')
+  | selectattr('tags', 'contains', {'name': 'app'}) | list }}
+_trivy_sbom_app_projects: >-
+  {{ dict(_trivy_sbom_app_children | map(attribute='name') | map('regex_replace', '^.*/', '')
+  | zip(_trivy_sbom_app_children | map(attribute='uuid'))) }}

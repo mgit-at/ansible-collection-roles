@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Host SBOM upload to Dependency-Track
+Requires=trivy-sbom-scan.service trivy-sbom-images.service
+After=trivy-sbom-scan.service trivy-sbom-images.service network-online.target
+Wants=network-online.target
+
+# The part that talks to the network runs as a throwaway user; systemd hands it the upload key.
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/trivy-sbom-upload
+DynamicUser=yes
+LoadCredential=curl.conf:/etc/trivy-sbom/curl.conf
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectProc=invisible
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

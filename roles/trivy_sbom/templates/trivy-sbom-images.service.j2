@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+[Unit]
+Description=List the container images running on this host, SBOMs of local builds
+ConditionPathExists=/run/docker.sock
+
+# Talking to the Docker socket equals root, so this is its own unit: no network, no capabilities,
+# and nothing else runs in it. Trivy reads local images through the socket and needs no database
+# for an SBOM.
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trivy-sbom-images {{ trivy_sbom_local_images | map('quote') | join(' ') }}
+Environment=DOCKER_CONFIG=/nonexistent
+CacheDirectory=trivy-sbom
+CacheDirectoryMode=0755
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+Nice=10
+IOSchedulingClass=idle
