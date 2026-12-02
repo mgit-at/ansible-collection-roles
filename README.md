@@ -80,6 +80,10 @@ The setup is highly opinionated (OS: latest Ubuntu LTS with HWE kernel, installa
 >[here](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/change-package-repository/).
 >Newer versions will need a partial rewrite of the roles.
 
+### roles/trivy_sbom
+
+Role that makes a daily SBOM of the host with Trivy and uploads it to Dependency-Track.
+
 ## Using this collection
 
 TODO: Create tests and refer as usage example (likely requires actual VMs, not containers...).

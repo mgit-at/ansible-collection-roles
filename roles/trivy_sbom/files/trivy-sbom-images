@@ -1,0 +1,39 @@
+#!/bin/bash
+# Lists the images of the running containers with their registry digests, run by trivy-sbom-images.service.
+# Images built on this host have no registry digest, so the central scan can't pull them; the ones
+# named in the arguments get their SBOM made here instead.
+set -euo pipefail
+
+out=$CACHE_DIRECTORY/images.json
+running=$(docker ps --format '{{.Image}}' | sort -u)
+xargs -r docker image inspect \
+  --format '{"tags":{{json .RepoTags}},"digests":{{json .RepoDigests}}}' <<< "$running" > "$out.new"
+mv "$out.new" "$out"
+
+local=$CACHE_DIRECTORY/local
+mkdir -p "$local"
+for name in "$@"; do
+  image=
+  for ref in $running; do
+    if [ "$ref" = "$name" ] || [ "${ref%:*}" = "$name" ]; then
+      image=$ref
+      break
+    fi
+  done
+  if [ -z "$image" ]; then
+    # not running: no SBOM, so the upload doesn't keep reporting an image that is gone
+    rm -f "$local/$name.cdx.json" "$local/$name.id"
+    continue
+  fi
+  id=$(docker image inspect --format '{{.Id}}' "$image")
+  if [ -f "$local/$name.cdx.json" ] && [ "$(cat "$local/$name.id" 2>/dev/null)" = "$id" ]; then
+    continue
+  fi
+  # Java archives are skipped as on the host: Trivy only reads them with its 1.5 GB Java index
+  trivy image --quiet --offline-scan --skip-version-check --image-src docker \
+    --skip-files '/**/*.jar' --skip-files '/**/*.war' --skip-files '/**/*.ear' --skip-files '/**/*.par' \
+    --cache-dir "$CACHE_DIRECTORY/trivy-images" --format cyclonedx --output "$local/$name.cdx.json.new" "$image"
+  chmod 0644 "$local/$name.cdx.json.new"
+  mv "$local/$name.cdx.json.new" "$local/$name.cdx.json"
+  echo "$id" > "$local/$name.id"
+done

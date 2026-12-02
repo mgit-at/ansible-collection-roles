@@ -1,0 +1,34 @@
+---
+dependency:
+  name: galaxy
+  options:
+    # https://github.com/ansible/galaxy/issues/2302 - galaxy is sometimes (often?) slow to respond
+    timeout: "60"
+    # requirements-file: collections.yml
+    # ^ This fails?!
+driver:
+  name: default
+platforms:
+  - name: trivy-sbom-ubuntu-22.04 # Jammy Jellyfish
+    image: ubuntu-22.04
+    server_type: cx23
+  - name: trivy-sbom-ubuntu-24.04 # Noble Numbat
+    image: ubuntu-24.04
+    server_type: cx23
+  # - name: trivy-sbom-debian-11 # Bullseye, no Hetzner image any more
+  - name: trivy-sbom-debian-12 # Bookworm
+    image: debian-12
+    server_type: cx23
+  - name: trivy-sbom-debian-13 # Trixie
+    image: debian-13
+    server_type: cx23
+provisioner:
+  name: ansible
+  env:
+    # molecule >= 25 no longer puts the roles directory on the roles path
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..
+  playbooks:
+    create: ../../../../tests/molecule/hcloud_playbooks/create.yml
+    destroy: ../../../../tests/molecule/hcloud_playbooks/destroy.yml
+verifier:
+  name: ansible

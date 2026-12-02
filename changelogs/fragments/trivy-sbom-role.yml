@@ -1,0 +1,3 @@
+---
+minor_changes:
+  - trivy_sbom - new role that makes a daily CycloneDX SBOM of the host with Trivy and uploads it to Dependency-Track, either managing the host's projects and upload key itself or with an upload key made elsewhere (``trivy_sbom_upload_key``).
