@@ -1,0 +1,212 @@
+---
+# No module for the Dependency-Track API. Each host gets a collection, which adds up what is below
+# it: the host project this host uploads to, and the projects of its container images (made by a
+# central image scan), of its local images and of its apps (apps.yml). The host's team is mapped
+# to the host project, the projects of its local images and the app projects only, so the host
+# can upload nowhere else and, without PROJECT_CREATION_UPLOAD, cannot create projects.
+# A role managing Kubernetes clusters can include this file (tasks_from): they get the same but
+# no key.
+- name: Log in to the Dependency-Track API
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/user/login"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      username: "{{ trivy_sbom_dt_user }}"
+      password: "{{ trivy_sbom_dt_password }}"
+    return_content: true
+  register: _trivy_sbom_login
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+
+- name: Look up the host's collection
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project/lookup?name={{ trivy_sbom_project | urlencode }}&version=all"
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: [200, 404]
+  register: _trivy_sbom_collection
+  delegate_to: localhost
+  check_mode: false
+
+- name: Ensure the host's collection exists
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ trivy_sbom_project }}"
+      version: all
+      active: true
+      collectionLogic: AGGREGATE_DIRECT_CHILDREN
+      parent:
+        uuid: "{{ trivy_sbom_parent_uuid }}"
+      tags: "{{ trivy_sbom_tags | map('community.general.dict_kv', 'name') | list }}"
+    status_code: 201
+  register: _trivy_sbom_collection_new
+  delegate_to: localhost
+  when: _trivy_sbom_collection.status == 404
+  changed_when: true
+
+- name: Look up the host project
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project/lookup?name={{ _trivy_sbom_upload_project | urlencode }}&version=rolling"
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: [200, 404]
+  register: _trivy_sbom_project
+  delegate_to: localhost
+  check_mode: false
+
+- name: Ensure the host project exists
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ _trivy_sbom_upload_project }}"
+      version: rolling
+      active: true
+      parent:
+        uuid: "{{ _trivy_sbom_collection_uuid }}"
+      tags: "{{ trivy_sbom_tags | map('community.general.dict_kv', 'name') | list }}"
+    status_code: 201
+  register: _trivy_sbom_project_new
+  delegate_to: localhost
+  when: _trivy_sbom_project.status == 404
+  changed_when: true
+
+- name: Look up the teams
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/team?pageSize=10000"
+    headers: "{{ _trivy_sbom_auth }}"
+  register: _trivy_sbom_teams
+  delegate_to: localhost
+  check_mode: false
+
+- name: Ensure the host team exists
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/team"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ trivy_sbom_identity }}"
+    status_code: 201
+  register: _trivy_sbom_team_new
+  delegate_to: localhost
+  when: trivy_sbom_identity not in _trivy_sbom_teams.json | map(attribute='name')
+  changed_when: true
+
+- name: Look up the service account
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v2/service-accounts/{{ trivy_sbom_identity }}/api-keys"
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: [200, 404]
+  register: _trivy_sbom_keys
+  delegate_to: localhost
+  check_mode: false
+
+- name: Ensure the service account exists
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v2/service-accounts"
+    method: POST
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ trivy_sbom_identity }}"
+    status_code: 201
+  delegate_to: localhost
+  when: _trivy_sbom_keys.status == 404
+  changed_when: true
+
+- name: Ensure the service account may upload
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/permission/BOM_UPLOAD/user/{{ _trivy_sbom_username }}"
+    method: POST
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: [200, 304]
+  register: _trivy_sbom_permission
+  delegate_to: localhost
+  changed_when: _trivy_sbom_permission.status == 200
+
+- name: Ensure the service account is in the host team
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/user/{{ _trivy_sbom_username }}/membership"
+    method: POST
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      uuid: "{{ _trivy_sbom_team_uuid }}"
+    status_code: [200, 304]
+  register: _trivy_sbom_membership
+  delegate_to: localhost
+  changed_when: _trivy_sbom_membership.status == 200
+
+- name: Ensure the host team is mapped to the host project only
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/acl/mapping"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      team: "{{ _trivy_sbom_team_uuid }}"
+      project: "{{ _trivy_sbom_project_new.json.uuid | default(_trivy_sbom_project.json.uuid) }}"
+    # 409: already mapped
+    status_code: [200, 409]
+  register: _trivy_sbom_mapping
+  delegate_to: localhost
+  # in check mode a new project isn't created
+  when: not (ansible_check_mode and _trivy_sbom_project.status == 404)
+  changed_when: _trivy_sbom_mapping.status == 200
+
+- name: Look up the projects of the local images
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project/lookup?name={{ (trivy_sbom_project ~ '/' ~ item) | urlencode }}&version=local"
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: [200, 404]
+  loop: "{{ trivy_sbom_local_images }}"
+  register: _trivy_sbom_local
+  delegate_to: localhost
+  check_mode: false
+
+- name: Ensure the projects of the local images exist
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/project"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      name: "{{ trivy_sbom_project }}/{{ item.item }}"
+      version: local
+      active: true
+      parent:
+        uuid: "{{ _trivy_sbom_collection_uuid }}"
+      tags: "{{ ['infra', 'image', 'local'] | map('community.general.dict_kv', 'name') | list }}"
+    status_code: 201
+  loop: "{{ _trivy_sbom_local.results | selectattr('status', 'eq', 404) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: _trivy_sbom_local_new
+  delegate_to: localhost
+  changed_when: true
+
+- name: Ensure the host team is mapped to the projects of the local images
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v1/acl/mapping"
+    method: PUT
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      team: "{{ _trivy_sbom_team_uuid }}"
+      project: "{{ item.json.uuid }}"
+    # 409: already mapped
+    status_code: [200, 409]
+  # in check mode new projects aren't created
+  loop: "{{ (_trivy_sbom_local.results | selectattr('status', 'eq', 200)) + (_trivy_sbom_local_new.results | default([]) | selectattr('json', 'defined')) }}"
+  loop_control:
+    label: "{{ item.json.name }}"
+  register: _trivy_sbom_local_mapping
+  delegate_to: localhost
+  changed_when: _trivy_sbom_local_mapping.status == 200

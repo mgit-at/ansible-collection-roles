@@ -41,6 +41,7 @@ jobs:
           - molecule-base
           - molecule-interfaces2networkd
           - molecule-nginx-base
+          - molecule-trivy-sbom
           - molecule-upgrade-host
 
     steps:

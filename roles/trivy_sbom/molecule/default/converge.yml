@@ -1,0 +1,10 @@
+---
+# With a given upload key the role needs no Dependency-Track; the upload itself is not tested.
+- name: Converge
+  hosts: all
+  gather_facts: true
+  roles:
+    - role: trivy_sbom
+      vars:
+        trivy_sbom_dt_url: https://dt.example.invalid
+        trivy_sbom_upload_key: molecule-not-a-key

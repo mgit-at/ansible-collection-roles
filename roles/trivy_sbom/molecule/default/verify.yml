@@ -1,0 +1,47 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Read the upload key file
+      ansible.builtin.stat:
+        path: /etc/trivy-sbom/curl.conf
+      register: verify_key
+
+    - name: Check that only root can read the upload key
+      ansible.builtin.assert:
+        that:
+          - verify_key.stat.exists
+          - verify_key.stat.mode == "0600"
+          - verify_key.stat.pw_name == "root"
+
+    - name: Read the timer's state
+      ansible.builtin.systemd:
+        name: trivy-sbom.timer
+      register: verify_timer
+
+    - name: Check that the timer is enabled and running
+      ansible.builtin.assert:
+        that:
+          - verify_timer.status.UnitFileState == "enabled"
+          - verify_timer.status.ActiveState == "active"
+
+    # the scan runs offline: it needs no vulnerability database, only the installed packages
+    - name: Run the scan
+      ansible.builtin.systemd:
+        name: trivy-sbom-scan.service
+        state: started
+
+    - name: Read the SBOM
+      ansible.builtin.slurp:
+        src: /var/cache/trivy-sbom/sbom.cdx.json
+      register: verify_sbom
+
+    - name: Check that the SBOM lists the OS packages
+      vars:
+        sbom: "{{ verify_sbom.content | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - sbom.bomFormat == "CycloneDX"
+          - sbom.components | selectattr('type', 'eq', 'operating-system') | list | length == 1
+          - sbom.components | selectattr('name', 'eq', 'openssl') | list | length > 0

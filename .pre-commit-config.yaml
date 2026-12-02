@@ -89,6 +89,17 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: molecule-trivy-sbom
+        name: The trivy_sbom role is passing molecule tests
+        entry: bash -c "cd roles/trivy_sbom/ && molecule test"
+        language: python
+        additional_dependencies:
+          - molecule==26.10.0
+          - ansible-core~=2.21.0
+          - hcloud
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: molecule-upgrade-host
         name: The upgrade_host role is passing molecule tests
         entry: bash -c "cd roles/upgrade_host/ && molecule test"

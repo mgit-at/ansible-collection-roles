@@ -1,0 +1,48 @@
+---
+- name: Check for an upload key on the host
+  ansible.builtin.stat:
+    path: /etc/trivy-sbom/curl.conf
+  register: _trivy_sbom_conf
+
+# The key is shown only once and expires, so a new one is made when the host has none
+# or the newest one runs out soon.
+- name: Create an upload key
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v2/service-accounts/{{ trivy_sbom_identity }}/api-keys"
+    method: POST
+    headers: "{{ _trivy_sbom_auth }}"
+    body_format: json
+    body:
+      comment: mgit_at.roles.trivy_sbom
+      expires_in_days: "{{ trivy_sbom_key_days }}"
+    status_code: 201
+  register: _trivy_sbom_key
+  delegate_to: localhost
+  when: >-
+    not _trivy_sbom_conf.stat.exists or
+    _trivy_sbom_old_keys | selectattr('expires_at', 'gt', (now().timestamp() + trivy_sbom_key_renew_days * 86400) * 1000)
+    | list | length == 0
+  changed_when: true
+  no_log: true
+
+- name: Configure the upload key
+  ansible.builtin.copy:
+    content: |
+      header = "X-Api-Key: {{ _trivy_sbom_key.json.key }}"
+    dest: /etc/trivy-sbom/curl.conf
+    owner: root
+    group: root
+    mode: "0600"
+  when: _trivy_sbom_key.json.key is defined
+  no_log: true
+
+- name: Remove the replaced upload keys
+  ansible.builtin.uri:
+    url: "{{ _trivy_sbom_api }}/v2/service-accounts/{{ trivy_sbom_identity }}/api-keys/{{ item }}"
+    method: DELETE
+    headers: "{{ _trivy_sbom_auth }}"
+    status_code: 204
+  delegate_to: localhost
+  loop: "{{ _trivy_sbom_old_keys | map(attribute='public_id') | list }}"
+  when: _trivy_sbom_key.json.key is defined
+  changed_when: true

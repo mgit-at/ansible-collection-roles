@@ -1,0 +1,89 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Host SBOM scan, run by trivy-sbom-scan.service with its cache directory as argument. Writes
+# sbom.cdx.json for the host and app-<name>.cdx.json for each app in /etc/trivy-sbom/apps.
+# Skipped in the host scan:
+# - the cache directory: Trivy imports any *.cdx.json it finds, so the previous SBOM would
+#   bring back everything that has been removed since
+# - image layers, which show up as duplicates without their OS packages
+# - the apps, which get their own SBOM of the release their `current` link points to, or of the
+#   whole directory if it has none
+# Java archives are skipped everywhere: Trivy only reads them with its 1.5 GB Java index.
+set -euo pipefail
+
+cache=$1
+common=(--quiet --offline-scan --cache-dir "$cache/trivy" --format cyclonedx
+  --skip-files '/**/*.jar' --skip-files '/**/*.war' --skip-files '/**/*.ear' --skip-files '/**/*.par')
+skip=(--skip-dirs "$cache" --skip-dirs /var/lib/docker --skip-dirs /var/lib/containerd)
+{% for d in trivy_sbom_skip_dirs %}
+skip+=(--skip-dirs {{ d | quote }})
+{% endfor %}
+
+# Release builds such as Matomo's ship Composer's installed.php without installed.json, which
+# is all Trivy reads. The packages are taken from it with a regex: the file belongs to the app's
+# user, so it is parsed, never run.
+add_composer_php() {
+  python3 -I - "$1" "$2" <<'EOF'
+import json, re, sys
+
+out, installed = sys.argv[1:]
+with open(installed) as f:
+    php = f.read()
+packages = re.findall(r"'name' => '([^']+)',\s*'pretty_version' => '([^']+)'", php)[:1]
+packages += [
+    (name, version) for name, version, dev in re.findall(
+        r"'([^']+)' => array\(\s*'pretty_version' => '([^']+)',.*?'dev_requirement' => (true|false)",
+        php, re.S)
+    if dev == "false"]
+with open(out) as f:
+    bom = json.load(f)
+known = {c.get("purl") for c in bom.get("components", [])}
+for name, version in packages:
+    purl = "pkg:composer/%s@%s" % (name, version)
+    if purl not in known:
+        known.add(purl)
+        bom.setdefault("components", []).append(
+            {"bom-ref": purl, "type": "library", "name": name, "version": version, "purl": purl})
+with open(out, "w") as f:
+    json.dump(bom, f)
+EOF
+}
+
+names=()
+apps=()
+if [[ -f /etc/trivy-sbom/apps ]]; then
+  while read -r name dir; do
+    if [[ $dir == /* ]]; then
+      names+=("$name")
+      apps+=("$dir")
+    fi
+  done < /etc/trivy-sbom/apps
+fi
+rm -f "$cache"/app-*.cdx.json
+for app in "${apps[@]}"; do
+  skip+=(--skip-dirs "$app")
+done
+
+/usr/bin/trivy rootfs "${common[@]}" "${skip[@]}" --output "$cache/sbom.cdx.json" /
+
+for i in "${!apps[@]}"; do
+  app=${apps[i]}
+  live=$app
+  if [[ -L $app/current ]]; then
+    live=$(readlink -e -- "$app/current")
+    # a link out of its own deployment would report some other directory as this app
+    if [[ $live != "$app"/* ]]; then
+      echo "$app/current points outside $app" >&2
+      exit 1
+    fi
+  fi
+  out=$cache/app-${names[i]}.cdx.json
+  /usr/bin/trivy rootfs "${common[@]}" --output "$out" "$live"
+  installed=$live/vendor/composer/installed.php
+  if [[ -f $installed && ! -f $live/vendor/composer/installed.json ]]; then
+    add_composer_php "$out" "$installed"
+  fi
+done
+
+# readable for the upload, which runs as an unprivileged user
+chmod 0644 "$cache"/*.cdx.json
