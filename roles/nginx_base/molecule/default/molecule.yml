@@ -16,9 +16,7 @@ platforms:
   - name: nginx-base-ubuntu-24.04 # Noble Numbat
     image: ubuntu-24.04
     server_type: cx23
-  - name: nginx-base-debian-11 # Bullseye
-    image: debian-11
-    server_type: cx23
+  # - name: nginx-base-debian-11 # Bullseye, no Hetzner image any more
   - name: nginx-base-debian-12 # Bookworm
     image: debian-12
     server_type: cx23
