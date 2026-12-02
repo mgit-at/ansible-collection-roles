@@ -3,7 +3,7 @@
 
 namespace: mgit_at
 name: roles
-version: 0.9.1
+version: 0.9.2
 readme: README.md
 authors:
   - Markus Teufelberger (github.com/MarkusTeufelberger)
