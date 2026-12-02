@@ -31,6 +31,21 @@
       register: _base_pcp_active
       changed_when: false
       failed_when: _base_pcp_active.stdout | length > 0
+    - name: Check that apt sees no duplicate sources
+      ansible.builtin.command: apt-get update
+      # the apt module does not return apt's warnings
+      # noqa command-instead-of-module
+      register: _base_apt_update
+      changed_when: false
+      failed_when: _base_apt_update.rc != 0 or 'configured multiple times' in _base_apt_update.stderr
+    - name: Check that sources.list is gone where deb822 sources are used
+      when: >-
+        (ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24)
+        or (ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 13)
+      ansible.builtin.stat:
+        path: /etc/apt/sources.list
+      register: _base_sources_list
+      failed_when: _base_sources_list.stat.exists
     - name: Reboot
       ansible.builtin.reboot:
         msg: Ansible updates triggered
