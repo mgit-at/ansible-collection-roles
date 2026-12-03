@@ -1,0 +1,48 @@
+---
+# The plaintext must never reach the managed host. The stub password from converge.yml
+# is sent to the host only base64-encoded, because ansible logs module arguments to the
+# journal and the search must not plant what it looks for.
+- name: Verify
+  hosts: all
+  gather_facts: false
+  vars:
+    secrets_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/secrets/{{ inventory_hostname }}"
+    stub_password_b64: "{{ 'molecule test password' | b64encode }}"
+  tasks:
+    - name: Root should have a usable password
+      ansible.builtin.command: passwd --status root
+      register: root_status
+      changed_when: false
+      failed_when: root_status.stdout.split()[1] != 'P'
+
+    - name: The vault file on the controller should be encrypted
+      delegate_to: localhost
+      ansible.builtin.command: head -1 {{ secrets_dir }}/root_password.vault.yml
+      register: vault_head
+      changed_when: false
+      failed_when: not vault_head.stdout.startswith('$ANSIBLE_VAULT;')
+
+    - name: Read root's shadow entry
+      ansible.builtin.command: getent shadow root
+      register: root_shadow
+      changed_when: false
+
+    - name: The shadow entry should hold the hash from the vault file
+      ansible.builtin.assert:
+        that: root_shadow.stdout.split(':')[1] == (lookup('ansible.builtin.unvault', secrets_dir ~ '/root_password.vault.yml') | from_yaml).vault_root_password_hash
+        quiet: true
+      no_log: true
+
+    - name: The plaintext should be nowhere on the host, journal included
+      ansible.builtin.shell: |
+        set -o pipefail
+        pw=$(printf %s '{{ stub_password_b64 }}' | base64 -d)
+        found=0
+        if grep -rIlF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -- "$pw" / 2>/dev/null; then found=1; fi
+        if journalctl --no-pager -o cat 2>/dev/null | grep -qF -- "$pw"; then echo journal; found=1; fi
+        exit "$found"
+      args:
+        executable: /bin/bash
+      register: plaintext_search
+      changed_when: false
+      failed_when: plaintext_search.rc != 0
