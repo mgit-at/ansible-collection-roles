@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - trivy_sbom - packages of kernels other than the running one are now recognised by their source package (``linux``, ``linux-signed*``) and version instead of a version in their name. ``linux-kbuild-6.1`` and ``linux-compiler-gcc-12-x86`` of an old Debian kernel stayed in the SBOM and were reported with every kernel CVE fixed since.
