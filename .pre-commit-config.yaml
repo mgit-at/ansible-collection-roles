@@ -89,6 +89,17 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: molecule-root-password
+        name: The root_password role is passing molecule tests
+        entry: bash -c "cd roles/root_password/ && molecule test"
+        language: python
+        additional_dependencies:
+          - molecule==26.10.0
+          - ansible-core~=2.21.0
+          - hcloud
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: molecule-trivy-sbom
         name: The trivy_sbom role is passing molecule tests
         entry: bash -c "cd roles/trivy_sbom/ && molecule test"

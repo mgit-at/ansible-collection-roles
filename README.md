@@ -56,6 +56,10 @@ Any external requirements are documented in the roles themselves.
 Role to set up the base configuration of an Ubuntu/Debian server.
 Intended to be run against a clean installation with only a default `sshd` running and access to an up-to-date mirror.
 
+### roles/root_password
+
+Role that sets a vault-stored root password for local emergency logins at the console; ssh stays key-only.
+
 ### roles/trivy_sbom
 
 Role that makes a daily SBOM of the host with Trivy and uploads it to Dependency-Track.

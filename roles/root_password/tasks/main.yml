@@ -1,0 +1,102 @@
+---
+- name: Check whether the root password vault file exists
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
+  register: _root_password_vault
+
+# Everything that touches the plaintext runs on the controller: generation, hashing and
+# encryption. Pipelining keeps the module arguments (with the plaintext) off the
+# controller's disk. The hash is made once and stored next to the password, so later
+# runs set the same hash and stay idempotent.
+- name: Generate and store a new root password
+  when:
+    - not _root_password_vault.stat.exists
+    - not ansible_check_mode
+  delegate_to: localhost
+  become: false
+  block:
+    # A missing directory almost always means a wrong path (e.g. a playbook in another
+    # directory); generating then would silently rotate the password.
+    - name: Check that the secrets directory exists
+      ansible.builtin.stat:
+        path: "{{ root_password_secrets_path }}"
+      register: _root_password_secrets_dir
+
+    - name: Ensure the secrets directory exists before generating a password
+      ansible.builtin.assert:
+        that: _root_password_secrets_dir.stat.isdir | default(false)
+        fail_msg: >-
+          {{ root_password_secrets_path }} does not exist, so no new root password is
+          generated for {{ inventory_hostname }}. Set root_password_secrets_path to the
+          directory with the <host>.vault.yml files, or create it for the first host.
+        quiet: true
+
+    - name: Generate the root password
+      ansible.builtin.command: "{{ root_password_generate_command }}"
+      register: _root_password_generated
+      changed_when: false
+      no_log: true
+      vars:
+        ansible_pipelining: true
+
+    - name: Ensure the generated root password is not empty
+      ansible.builtin.assert:
+        that: _root_password_generated.stdout | trim | length > 0
+        fail_msg: "{{ root_password_generate_command }} printed no password"
+        quiet: true
+      no_log: true
+
+    # ansible_config_file makes ansible-vault find the same vault password as this run
+    - name: Ensure the root password vault file exists
+      ansible.builtin.command:
+        argv:
+          - ansible-vault
+          - encrypt
+          - --output
+          - "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
+          - "-"
+        stdin: |
+          ---
+          vault_root_password: {{ _root_password_generated.stdout | trim | to_json }}
+          vault_root_password_hash: {{ _root_password_generated.stdout | trim | password_hash('sha512', rounds=root_password_hash_rounds) | to_json }}
+        creates: "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
+      environment: "{{ {'ANSIBLE_CONFIG': ansible_config_file} if ansible_config_file | default('') else {} }}"
+      no_log: true
+      vars:
+        ansible_pipelining: true
+
+    - name: Forget the generated root password
+      ansible.builtin.set_fact:
+        _root_password_generated: {}
+      no_log: true
+
+# Only the hash is read from the vault file: the plaintext is never a variable of the
+# host and never sent to it.
+- name: Load the root password hash
+  ansible.builtin.set_fact:
+    _root_password_hash: "{{ (lookup('ansible.builtin.unvault', root_password_secrets_path ~ '/' ~ inventory_hostname ~ '.vault.yml') | from_yaml).vault_root_password_hash }}"
+  when: _root_password_vault.stat.exists or not ansible_check_mode
+  no_log: true
+
+- name: Ensure root has the emergency password
+  ansible.builtin.user:
+    name: root
+    password: "{{ _root_password_hash }}"
+    update_password: always
+  when: _root_password_vault.stat.exists or not ansible_check_mode
+
+- name: Check the root password status
+  ansible.builtin.command: passwd --status root
+  register: _root_password_status
+  changed_when: false
+  check_mode: false
+  when: _root_password_vault.stat.exists or not ansible_check_mode
+
+- name: Ensure the root password is set
+  ansible.builtin.assert:
+    that: _root_password_status.stdout.split()[1] == 'P'
+    fail_msg: "root password not set: {{ _root_password_status.stdout }}"
+    quiet: true
+  when: _root_password_vault.stat.exists or not ansible_check_mode

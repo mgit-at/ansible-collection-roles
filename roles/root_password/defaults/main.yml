@@ -1,0 +1,7 @@
+---
+# Prints a new password on stdout; ppgen is in https://github.com/mgit-at/devtools
+root_password_generate_command: ppgen -q 5
+# Directory on the controller with one <inventory_hostname>.vault.yml per host. Keep it
+# out of group_vars/host_vars: the inventory must not load the plaintext as a host var.
+root_password_secrets_path: "{{ playbook_dir }}/secrets/root_password"
+root_password_hash_rounds: 656000
