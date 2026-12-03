@@ -3,12 +3,13 @@
   delegate_to: localhost
   become: false
   ansible.builtin.stat:
-    path: "{{ root_password_secrets_path }}/root_password.vault.yml"
+    path: "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
   register: _root_password_vault
 
 # Everything that touches the plaintext runs on the controller: generation, hashing and
-# encryption. The hash is made once and stored next to the password, so later runs set
-# the same hash and stay idempotent.
+# encryption. Pipelining keeps the module arguments (with the plaintext) off the
+# controller's disk. The hash is made once and stored next to the password, so later
+# runs set the same hash and stay idempotent.
 - name: Generate and store a new root password
   when:
     - not _root_password_vault.stat.exists
@@ -27,6 +28,8 @@
       register: _root_password_generated
       changed_when: false
       no_log: true
+      vars:
+        ansible_pipelining: true
 
     - name: Ensure the generated root password is not empty
       ansible.builtin.assert:
@@ -42,38 +45,28 @@
           - ansible-vault
           - encrypt
           - --output
-          - "{{ root_password_secrets_path }}/root_password.vault.yml"
+          - "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
           - "-"
         stdin: |
           ---
           vault_root_password: {{ _root_password_generated.stdout | trim | to_json }}
           vault_root_password_hash: {{ _root_password_generated.stdout | trim | password_hash('sha512', rounds=root_password_hash_rounds) | to_json }}
-        creates: "{{ root_password_secrets_path }}/root_password.vault.yml"
+        creates: "{{ root_password_secrets_path }}/{{ inventory_hostname }}.vault.yml"
       environment: "{{ {'ANSIBLE_CONFIG': ansible_config_file} if ansible_config_file | default('') else {} }}"
       no_log: true
+      vars:
+        ansible_pipelining: true
 
     - name: Forget the generated root password
       ansible.builtin.set_fact:
         _root_password_generated: {}
       no_log: true
 
-- name: Ensure the root password ref file exists
-  delegate_to: localhost
-  become: false
-  ansible.builtin.copy:
-    content: |
-      ---
-      root_password: "{% raw %}{{ vault_root_password }}{% endraw %}"
-      root_password_hash: "{% raw %}{{ vault_root_password_hash }}{% endraw %}"
-    dest: "{{ root_password_secrets_path }}/root_password.ref.yml"
-    mode: "0644"
-  when: _root_password_vault.stat.exists or not ansible_check_mode
-
-# Only the hash is loaded: the plaintext never becomes a variable of the host and is
-# never sent to it.
+# Only the hash is read from the vault file: the plaintext is never a variable of the
+# host and never sent to it.
 - name: Load the root password hash
   ansible.builtin.set_fact:
-    _root_password_hash: "{{ (lookup('ansible.builtin.unvault', root_password_secrets_path ~ '/root_password.vault.yml') | from_yaml).vault_root_password_hash }}"
+    _root_password_hash: "{{ (lookup('ansible.builtin.unvault', root_password_secrets_path ~ '/' ~ inventory_hostname ~ '.vault.yml') | from_yaml).vault_root_password_hash }}"
   when: _root_password_vault.stat.exists or not ansible_check_mode
   no_log: true
 

@@ -20,6 +20,10 @@ provisioner:
     ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..
     # test-only vault password, so the role can write its vault file without GPG
     ANSIBLE_VAULT_PASSWORD_FILE: ${MOLECULE_SCENARIO_DIRECTORY}/vault-password
+    # keep every module payload (with its arguments) on the test hosts, so verify.yml
+    # also scans what was transmitted, not only what was written
+    ANSIBLE_KEEP_REMOTE_FILES: "1"
+    ANSIBLE_PIPELINING: "False"
   playbooks:
     create: ../../../../tests/molecule/hcloud_playbooks/create.yml
     destroy: ../../../../tests/molecule/hcloud_playbooks/destroy.yml

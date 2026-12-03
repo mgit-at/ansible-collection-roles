@@ -5,5 +5,5 @@
   roles:
     - role: root_password
       vars:
-        root_password_generate_command: echo molecule test password
-        root_password_secrets_path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/secrets/{{ inventory_hostname }}"
+        root_password_generate_command: echo molecule-stub-password-4711
+        root_password_secrets_path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/secrets/root_password"
