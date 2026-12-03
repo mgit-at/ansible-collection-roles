@@ -5,3 +5,12 @@
   tasks:
     - name: Just ping
       ansible.builtin.ping:
+
+    # the role refuses to generate into a missing directory
+    - name: Ensure the secrets directory exists on the controller
+      delegate_to: localhost
+      run_once: true
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/secrets/root_password"
+        state: directory
+        mode: "0755"

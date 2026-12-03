@@ -14,8 +14,13 @@ lookup) and set it, so the role is idempotent.
 The plaintext never reaches the managed host: generation, hashing and encryption run on
 the controller with pipelining (no module files with the plaintext on disk), and only the
 hash is sent. Keep `root_password_secrets_path` out of `group_vars`/`host_vars`, so the
-inventory never loads the plaintext as a host variable. `ANSIBLE_DEBUG` is not supported
-with this role: it ignores `no_log` and would print the password.
+inventory never loads the plaintext as a host variable.
+
+Not supported with this role:
+
+- `ANSIBLE_DEBUG`: it ignores `no_log` and would print the password.
+- `ANSIBLE_KEEP_REMOTE_FILES=1`: it disables pipelining, so the encryption task's
+  module file with the plaintext stays in `~/.ansible/tmp` on the controller.
 
 Read a password:
 
@@ -24,6 +29,11 @@ ansible-vault view secrets/root_password/<host>.vault.yml
 ```
 
 Rotate: delete the host's vault file and run the role again.
+
+The role only creates a vault file in an existing `root_password_secrets_path`. If the
+directory is missing, it fails instead of generating, because that almost always means
+a wrong path and generating would silently rotate the password. Create the directory
+once before the first host.
 
 Variables
 ---------

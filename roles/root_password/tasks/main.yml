@@ -17,11 +17,21 @@
   delegate_to: localhost
   become: false
   block:
-    - name: Ensure the secrets directory exists
-      ansible.builtin.file:
+    # A missing directory almost always means a wrong path (e.g. a playbook in another
+    # directory); generating then would silently rotate the password.
+    - name: Check that the secrets directory exists
+      ansible.builtin.stat:
         path: "{{ root_password_secrets_path }}"
-        state: directory
-        mode: "0755"
+      register: _root_password_secrets_dir
+
+    - name: Ensure the secrets directory exists before generating a password
+      ansible.builtin.assert:
+        that: _root_password_secrets_dir.stat.isdir | default(false)
+        fail_msg: >-
+          {{ root_password_secrets_path }} does not exist, so no new root password is
+          generated for {{ inventory_hostname }}. Set root_password_secrets_path to the
+          directory with the <host>.vault.yml files, or create it for the first host.
+        quiet: true
 
     - name: Generate the root password
       ansible.builtin.command: "{{ root_password_generate_command }}"
