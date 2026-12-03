@@ -46,6 +46,19 @@
         path: /etc/apt/sources.list
       register: _base_sources_list
       failed_when: _base_sources_list.stat.exists
+    - name: Check that sshd accepts no passwords (effective config, drop-ins included)
+      ansible.builtin.command: sshd -T
+      register: _base_sshd_effective
+      changed_when: false
+      failed_when: >-
+        'passwordauthentication no' not in _base_sshd_effective.stdout_lines
+        or 'kbdinteractiveauthentication no' not in _base_sshd_effective.stdout_lines
+        or 'pubkeyauthentication yes' not in _base_sshd_effective.stdout_lines
+    - name: Check that atd is masked, installed or not
+      ansible.builtin.stat:
+        path: /etc/systemd/system/atd.service
+      register: _base_atd_mask
+      failed_when: not (_base_atd_mask.stat.islnk | default(false) and _base_atd_mask.stat.lnk_target == '/dev/null')
     - name: Reboot
       ansible.builtin.reboot:
         msg: Ansible updates triggered
