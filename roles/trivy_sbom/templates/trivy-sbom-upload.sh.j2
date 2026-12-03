@@ -15,11 +15,26 @@ with open(path) as f:
     bom = json.load(f)
 
 
-def other_kernel(name):
-    return re.match(r"linux-.*-\d+\.\d+\.\d+", name) and not re.search(re.escape("-" + running) + r"(-|$)", name)
+def source(component):
+    return next((p["value"] for p in component.get("properties", []) if p["name"] == "aquasecurity:trivy:SrcName"), "")
 
 
-dropped = {c["bom-ref"] for c in bom["components"] if other_kernel(c["name"])}
+# Kernel packages come from the source packages linux (headers, modules, kbuild, compiler, tools)
+# and linux-signed* (the image), all with the kernel's version; the running kernel's version is
+# that of its image package. Not every package of an old kernel has the version in its name
+# (linux-kbuild-6.1, linux-compiler-gcc-12-x86 on Debian).
+image = next((c for c in bom["components"] if c["name"] == "linux-image-" + release), None)
+
+
+def other_kernel(component):
+    if image is None:  # e.g. a kernel built here: fall back to the version in the name
+        name = component["name"]
+        return re.match(r"linux-.*-\d+\.\d+\.\d+", name) and not re.search(re.escape("-" + running) + r"(-|$)", name)
+    src = source(component)
+    return (src == "linux" or src.startswith("linux-signed")) and component.get("version") != image.get("version")
+
+
+dropped = {c["bom-ref"] for c in bom["components"] if other_kernel(c)}
 bom["components"] = [c for c in bom["components"] if c["bom-ref"] not in dropped]
 bom["dependencies"] = [
     dict(d, dependsOn=[r for r in d.get("dependsOn", []) if r not in dropped])
