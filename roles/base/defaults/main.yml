@@ -2,6 +2,8 @@
 base_ssh_root_login: without-password
 base_ssh_root_keys: []
 base_ssh_use_pam: "yes"
+# Logins by key only; set "yes" for hosts whose users log in with passwords (e.g. sftp)
+base_ssh_password_authentication: "no"
 base_sshd_extended_conf: false
 
 base_customer_mirror: apt.changeme.example.com

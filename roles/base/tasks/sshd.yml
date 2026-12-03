@@ -1,12 +1,12 @@
 ---
 ## sshd
-# TODO: validate sshd_config
 - name: Ssh - hardening server config
   ansible.builtin.lineinfile:
     regexp: "{{ item.regexp }}"
     line: "{{ item.line }}"
     dest: /etc/ssh/sshd_config
     mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
   loop:
     - regexp: ^\s*#?\s*IgnoreRhosts
       line: IgnoreRhosts yes
@@ -24,6 +24,21 @@
       line: UsePAM {{ base_ssh_use_pam }}
   loop_control:
     label: "{{ item.line }}"
+  tags:
+    - sshd
+  notify: Restart sshd
+
+# Own task: indented lines belong to Match blocks (e.g. the jumphost role's) and must not
+# match, and a missing line has to go into the global section, not into a trailing Match block
+- name: Ssh - ensure the password authentication setting
+  ansible.builtin.lineinfile:
+    regexp: ^(#\s*)?PasswordAuthentication
+    line: PasswordAuthentication {{ base_ssh_password_authentication }}
+    insertbefore: ^Match\s
+    firstmatch: true
+    dest: /etc/ssh/sshd_config
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
   tags:
     - sshd
   notify: Restart sshd
