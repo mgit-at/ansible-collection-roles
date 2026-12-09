@@ -1,0 +1,5 @@
+---
+bugfixes:
+  - base - wait for cloud-init's first boot to finish before the apt tasks, so its apt_configure
+    no longer re-creates ``/etc/apt/sources.list`` and ``ubuntu.sources`` after the role
+    removed or rewrote them (intermittent molecule failures on Ubuntu 24.04).
