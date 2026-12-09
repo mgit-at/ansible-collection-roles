@@ -56,8 +56,15 @@
     src: /etc/ssh/ssh_host_ed25519_key.pub
   register: _base_ssh_host_key
 
+# Signing needs real temp files and an agent, so a dry run only reports it
+- name: Ssh host CA - the host certificate would be signed
+  when: _base_ssh_host_cert_sign | bool and ansible_check_mode
+  ansible.builtin.debug:
+    msg: the host certificate of {{ inventory_hostname }} would be signed for {{ base_ssh_host_ca_principals | unique | join(', ') }}
+  changed_when: true
+
 - name: Ssh host CA - sign the host key on the controller
-  when: _base_ssh_host_cert_sign | bool
+  when: _base_ssh_host_cert_sign | bool and not ansible_check_mode
   delegate_to: localhost
   become: false
   block:
@@ -138,7 +145,7 @@
         state: absent
 
 - name: Ssh host CA - install the host certificate
-  when: _base_ssh_host_cert_sign | bool
+  when: _base_ssh_host_cert_sign | bool and not ansible_check_mode
   ansible.builtin.copy:
     dest: /etc/ssh/ssh_host_ed25519_key-cert.pub
     content: "{{ _base_ssh_host_cert_new }}\n"
