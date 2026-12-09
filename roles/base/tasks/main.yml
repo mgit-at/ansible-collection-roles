@@ -189,6 +189,11 @@
   when: not base_sshd_extended_conf
   tags: sshd
 
+- name: Configure the ssh host certificate
+  ansible.builtin.include_tasks: sshd-host-ca.yml
+  when: base_ssh_host_ca_enabled
+  tags: sshd
+
 - name: Ensure ssh is always restarted
   loop:
     - [Service, Restart, always]

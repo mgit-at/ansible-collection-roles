@@ -1,0 +1,16 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: false
+  vars:
+    _ca: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/test-ca"
+  tasks:
+    - name: Sign the host certificate
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: sshd-host-ca.yml
+      vars:
+        base_ssh_host_ca_enabled: true
+        base_ssh_host_ca_public_key: "{{ lookup('ansible.builtin.file', _ca ~ '.pub') }}"
+        base_ssh_host_ca_private_key: "{{ lookup('ansible.builtin.file', _ca) }}"
+        base_ssh_host_ca_extra_principals: ["{{ inventory_hostname }}.example.org"]
