@@ -204,7 +204,10 @@
   tags: sshd
 
 - name: Configure the ssh host certificate
-  ansible.builtin.include_tasks: sshd-host-ca.yml
+  ansible.builtin.include_tasks:
+    file: sshd-host-ca.yml
+    apply:
+      tags: sshd
   when: base_ssh_host_ca_enabled
   tags: sshd
 

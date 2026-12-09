@@ -11,6 +11,7 @@
   ansible.builtin.command: ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub
   register: _base_ssh_host_key_fp
   changed_when: false
+  check_mode: false
 
 - name: Ssh host CA - read the CA fingerprint
   ansible.builtin.command: ssh-keygen -l -f -
@@ -18,11 +19,13 @@
     stdin: "{{ base_ssh_host_ca_public_key }}"
   register: _base_ssh_host_ca_fp
   changed_when: false
+  check_mode: false
 
 - name: Ssh host CA - read the current certificate
   ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
   register: _base_ssh_host_cert
   changed_when: false
+  check_mode: false
   failed_when: false
 
 # Re-sign when the certificate is missing, belongs to another host key or CA, has other
@@ -39,11 +42,11 @@
   vars:
     _host_key_fp: "{{ _base_ssh_host_key_fp.stdout.split()[1] }}"
     _ca_fp: "{{ _base_ssh_host_ca_fp.stdout.split()[1] }}"
-    _cert_key_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Public key: \\S+ (\\S+)', '\\1') | first | default('') }}"
-    _cert_ca_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Signing CA: \\S+ (\\S+)', '\\1') | first | default('') }}"
-    _cert_valid_to: "{{ _base_ssh_host_cert.stdout | regex_search('Valid: from \\S+ to (\\S+)', '\\1') | first | default('') }}"
+    _cert_key_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Public key: \\S+ (\\S+)', '\\1') | default([''], true) | first }}"
+    _cert_ca_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Signing CA: \\S+ (\\S+)', '\\1') | default([''], true) | first }}"
+    _cert_valid_to: "{{ _base_ssh_host_cert.stdout | regex_search('Valid: from \\S+ to (\\S+)', '\\1') | default([''], true) | first }}"
     _cert_principals: >-
-      {{ (_base_ssh_host_cert.stdout | regex_search('Principals:[ \t]*\n((?:[ \t]+\S+\n)*)', '\1') | first | default(''))
+      {{ (_base_ssh_host_cert.stdout | regex_search('Principals:[ \t]*\n((?:[ \t]+\S+\n)*)', '\1') | default([''], true) | first)
          .split() | sort }}
     _wanted_principals: "{{ base_ssh_host_ca_principals | unique | sort }}"
 
@@ -53,8 +56,15 @@
     src: /etc/ssh/ssh_host_ed25519_key.pub
   register: _base_ssh_host_key
 
+# Signing needs real temp files and an agent, so a dry run only reports it
+- name: Ssh host CA - the host certificate would be signed
+  when: _base_ssh_host_cert_sign | bool and ansible_check_mode
+  ansible.builtin.debug:
+    msg: the host certificate of {{ inventory_hostname }} would be signed for {{ base_ssh_host_ca_principals | unique | join(', ') }}
+  changed_when: true
+
 - name: Ssh host CA - sign the host key on the controller
-  when: _base_ssh_host_cert_sign | bool
+  when: _base_ssh_host_cert_sign | bool and not ansible_check_mode
   delegate_to: localhost
   become: false
   block:
@@ -135,7 +145,7 @@
         state: absent
 
 - name: Ssh host CA - install the host certificate
-  when: _base_ssh_host_cert_sign | bool
+  when: _base_ssh_host_cert_sign | bool and not ansible_check_mode
   ansible.builtin.copy:
     dest: /etc/ssh/ssh_host_ed25519_key-cert.pub
     content: "{{ _base_ssh_host_cert_new }}\n"
