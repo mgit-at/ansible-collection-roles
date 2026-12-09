@@ -1,3 +1,3 @@
 ---
 bugfixes:
-  - base - the ssh host certificate tasks failed on a host without a certificate yet (``first`` on the ``None`` that ``regex_search`` returns for no match), and were skipped with ``--tags sshd`` because the included tasks had no tag.
+  - base - the ssh host certificate tasks failed on a host without a certificate yet (``first`` on the ``None`` that ``regex_search`` returns for no match), and were skipped with ``--tags sshd`` because the included tasks had no tag; the read-only ssh-keygen calls now also run in check mode, so a dry run works.

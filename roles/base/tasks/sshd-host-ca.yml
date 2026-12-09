@@ -11,6 +11,7 @@
   ansible.builtin.command: ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub
   register: _base_ssh_host_key_fp
   changed_when: false
+  check_mode: false
 
 - name: Ssh host CA - read the CA fingerprint
   ansible.builtin.command: ssh-keygen -l -f -
@@ -18,11 +19,13 @@
     stdin: "{{ base_ssh_host_ca_public_key }}"
   register: _base_ssh_host_ca_fp
   changed_when: false
+  check_mode: false
 
 - name: Ssh host CA - read the current certificate
   ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
   register: _base_ssh_host_cert
   changed_when: false
+  check_mode: false
   failed_when: false
 
 # Re-sign when the certificate is missing, belongs to another host key or CA, has other
