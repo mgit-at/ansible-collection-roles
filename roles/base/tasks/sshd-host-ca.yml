@@ -39,11 +39,11 @@
   vars:
     _host_key_fp: "{{ _base_ssh_host_key_fp.stdout.split()[1] }}"
     _ca_fp: "{{ _base_ssh_host_ca_fp.stdout.split()[1] }}"
-    _cert_key_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Public key: \\S+ (\\S+)', '\\1') | first | default('') }}"
-    _cert_ca_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Signing CA: \\S+ (\\S+)', '\\1') | first | default('') }}"
-    _cert_valid_to: "{{ _base_ssh_host_cert.stdout | regex_search('Valid: from \\S+ to (\\S+)', '\\1') | first | default('') }}"
+    _cert_key_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Public key: \\S+ (\\S+)', '\\1') | default([''], true) | first }}"
+    _cert_ca_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Signing CA: \\S+ (\\S+)', '\\1') | default([''], true) | first }}"
+    _cert_valid_to: "{{ _base_ssh_host_cert.stdout | regex_search('Valid: from \\S+ to (\\S+)', '\\1') | default([''], true) | first }}"
     _cert_principals: >-
-      {{ (_base_ssh_host_cert.stdout | regex_search('Principals:[ \t]*\n((?:[ \t]+\S+\n)*)', '\1') | first | default(''))
+      {{ (_base_ssh_host_cert.stdout | regex_search('Principals:[ \t]*\n((?:[ \t]+\S+\n)*)', '\1') | default([''], true) | first)
          .split() | sort }}
     _wanted_principals: "{{ base_ssh_host_ca_principals | unique | sort }}"
 
