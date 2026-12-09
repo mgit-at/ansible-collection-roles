@@ -1,0 +1,157 @@
+---
+## ssh host certificate, signed by base_ssh_host_ca_public_key's CA on the controller
+- name: Ssh host CA - check that the CA keys are set
+  ansible.builtin.assert:
+    that:
+      - base_ssh_host_ca_public_key | length > 0
+    fail_msg: base_ssh_host_ca_enabled needs base_ssh_host_ca_public_key (and base_ssh_host_ca_private_key to sign)
+    quiet: true
+
+- name: Ssh host CA - read the host key fingerprint
+  ansible.builtin.command: ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub
+  register: _base_ssh_host_key_fp
+  changed_when: false
+
+- name: Ssh host CA - read the CA fingerprint
+  ansible.builtin.command: ssh-keygen -l -f -
+  args:
+    stdin: "{{ base_ssh_host_ca_public_key }}"
+  register: _base_ssh_host_ca_fp
+  changed_when: false
+
+- name: Ssh host CA - read the current certificate
+  ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
+  register: _base_ssh_host_cert
+  changed_when: false
+  failed_when: false
+
+# Re-sign when the certificate is missing, belongs to another host key or CA, has other
+# principals or runs out within base_ssh_host_ca_renew_days
+- name: Ssh host CA - decide whether the certificate must be signed
+  ansible.builtin.set_fact:
+    _base_ssh_host_cert_sign: >-
+      {{ _base_ssh_host_cert.rc != 0
+         or _cert_key_fp != _host_key_fp
+         or _cert_ca_fp != _ca_fp
+         or _cert_principals != _wanted_principals
+         or (_cert_valid_to | length > 0
+             and (_cert_valid_to | to_datetime('%Y-%m-%dT%H:%M:%S') - now()).days < base_ssh_host_ca_renew_days | int) }}
+  vars:
+    _host_key_fp: "{{ _base_ssh_host_key_fp.stdout.split()[1] }}"
+    _ca_fp: "{{ _base_ssh_host_ca_fp.stdout.split()[1] }}"
+    _cert_key_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Public key: \\S+ (\\S+)', '\\1') | first | default('') }}"
+    _cert_ca_fp: "{{ _base_ssh_host_cert.stdout | regex_search('Signing CA: \\S+ (\\S+)', '\\1') | first | default('') }}"
+    _cert_valid_to: "{{ _base_ssh_host_cert.stdout | regex_search('Valid: from \\S+ to (\\S+)', '\\1') | first | default('') }}"
+    _cert_principals: >-
+      {{ (_base_ssh_host_cert.stdout | regex_search('Principals:[ \t]*\n((?:[ \t]+\S+\n)*)', '\1') | first | default(''))
+         .split() | sort }}
+    _wanted_principals: "{{ base_ssh_host_ca_principals | unique | sort }}"
+
+- name: Ssh host CA - fetch the host key
+  when: _base_ssh_host_cert_sign | bool
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: _base_ssh_host_key
+
+- name: Ssh host CA - sign the host key on the controller
+  when: _base_ssh_host_cert_sign | bool
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Ssh host CA - check that the CA private key is set
+      ansible.builtin.assert:
+        that:
+          - base_ssh_host_ca_private_key | length > 0
+        fail_msg: the host certificate of {{ inventory_hostname }} must be signed, which needs base_ssh_host_ca_private_key
+        quiet: true
+
+    - name: Ssh host CA - create a private directory on the controller
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .ssh-host-ca
+      register: _base_ssh_host_ca_tmp
+
+    - name: Ssh host CA - write the CA public key and the host key
+      ansible.builtin.copy:
+        dest: "{{ _base_ssh_host_ca_tmp.path }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0600"
+      loop:
+        - name: ca.pub
+          content: "{{ base_ssh_host_ca_public_key | trim }}\n"
+        - name: host.pub
+          content: "{{ _base_ssh_host_key.content | b64decode }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # A private ssh-agent per signing run, so the CA key never touches a file and doesn't end
+    # up in the user's agent (gpg-agent would store it on disk)
+    - name: Ssh host CA - start a private ssh-agent
+      ansible.builtin.command: >-
+        ssh-agent -s -t 300 -a {{ _base_ssh_host_ca_tmp.path }}/agent.sock
+      register: _base_ssh_host_ca_agent
+      changed_when: true
+
+    - name: Ssh host CA - load the CA key into the agent
+      ansible.builtin.command: ssh-add -q -
+      args:
+        stdin: "{{ base_ssh_host_ca_private_key | trim }}"
+      environment:
+        SSH_AUTH_SOCK: "{{ _base_ssh_host_ca_tmp.path }}/agent.sock"
+      vars:
+        # pipelined, so the module arguments (with the key) are not written to a temp file
+        ansible_pipelining: true
+      no_log: true
+      changed_when: true
+
+    - name: Ssh host CA - sign the host key
+      ansible.builtin.command: >-
+        ssh-keygen -q -U -s {{ _base_ssh_host_ca_tmp.path }}/ca.pub -h
+        -I {{ inventory_hostname | quote }}
+        -z {{ now().timestamp() | int }}
+        -n {{ base_ssh_host_ca_principals | unique | join(',') | quote }}
+        -V -5m:+{{ base_ssh_host_ca_validity_days }}d
+        {{ _base_ssh_host_ca_tmp.path }}/host.pub
+      environment:
+        SSH_AUTH_SOCK: "{{ _base_ssh_host_ca_tmp.path }}/agent.sock"
+      changed_when: true
+
+    - name: Ssh host CA - read the host certificate
+      ansible.builtin.set_fact:
+        _base_ssh_host_cert_new: "{{ lookup('ansible.builtin.file', _base_ssh_host_ca_tmp.path ~ '/host-cert.pub') }}"
+
+  always:
+    - name: Ssh host CA - stop the private ssh-agent
+      when: _base_ssh_host_ca_agent.stdout is defined
+      ansible.builtin.command: ssh-agent -k
+      environment:
+        SSH_AGENT_PID: "{{ _base_ssh_host_ca_agent.stdout | regex_search('SSH_AGENT_PID=(\\d+)', '\\1') | first }}"
+      changed_when: true
+
+    - name: Ssh host CA - remove the private directory on the controller
+      when: _base_ssh_host_ca_tmp.path is defined
+      ansible.builtin.file:
+        path: "{{ _base_ssh_host_ca_tmp.path }}"
+        state: absent
+
+- name: Ssh host CA - install the host certificate
+  when: _base_ssh_host_cert_sign | bool
+  ansible.builtin.copy:
+    dest: /etc/ssh/ssh_host_ed25519_key-cert.pub
+    content: "{{ _base_ssh_host_cert_new }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart sshd
+
+# Own task like PasswordAuthentication: the line must go into the global section
+- name: Ssh host CA - offer the host certificate
+  ansible.builtin.lineinfile:
+    regexp: ^(#\s*)?HostCertificate\s
+    line: HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
+    insertbefore: ^Match\s
+    firstmatch: true
+    dest: /etc/ssh/sshd_config
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd

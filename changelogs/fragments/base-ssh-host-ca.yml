@@ -1,0 +1,3 @@
+---
+minor_changes:
+  - base - optional ssh host certificate (``base_ssh_host_ca_enabled``, off by default). The host's ed25519 key is signed by an ssh CA on the controller, in a private ssh-agent, so the CA key is never written to a file; the certificate is renewed when it expires within ``base_ssh_host_ca_renew_days`` or its principals, CA or host key changed. Clients without the CA keep trust on first use with the same fingerprint.

@@ -58,7 +58,7 @@ repos:
         stages: [manual]
       - id: molecule-base
         name: The base role is passing molecule tests
-        entry: bash -c "cd roles/base/ && molecule test"
+        entry: bash -c "cd roles/base/ && molecule test --all"
         language: python
         additional_dependencies:
           - molecule==26.10.0

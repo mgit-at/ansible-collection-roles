@@ -1,0 +1,166 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  vars:
+    _dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+    _ca_pub: "{{ lookup('ansible.builtin.file', _dir ~ '/test-ca.pub') }}"
+    _known_hosts: "{{ _dir }}/known_hosts-{{ inventory_hostname }}"
+    # ssh as a user would, with nothing but the given known_hosts file
+    _ssh: >-
+      ssh -F /dev/null -i {{ ansible_private_key_file | default(ansible_ssh_private_key_file) }}
+      -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20
+      -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile={{ _kh | default(_known_hosts) }}
+      -p {{ ansible_port | default(22) }} {{ ansible_user | default('root') }}@{{ ansible_host }}
+  tasks:
+    - name: Check that sshd offers the certificate (effective config)
+      ansible.builtin.command: sshd -T
+      register: _sshd_effective
+      changed_when: false
+      failed_when: "'hostcertificate /etc/ssh/ssh_host_ed25519_key-cert.pub' not in _sshd_effective.stdout_lines"
+
+    - name: Read the host certificate
+      ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
+      register: _cert
+      changed_when: false
+
+    - name: Check the principals
+      ansible.builtin.assert:
+        that: "item in _cert.stdout.split()"
+        quiet: true
+      loop:
+        - "{{ inventory_hostname }}"
+        - "{{ ansible_host }}"
+        - "{{ inventory_hostname }}.example.org"
+
+    - name: Read the plain host key
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: _host_key
+
+    - name: Run the client checks on the controller
+      delegate_to: localhost
+      become: false
+      block:
+        - name: Client with only the CA line, by address
+          ansible.builtin.copy:
+            dest: "{{ _known_hosts }}"
+            content: "@cert-authority {{ ansible_host }} {{ _ca_pub }}\n"
+            mode: "0600"
+
+        - name: Connect with strict host key checking, by address
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=yes true"
+          changed_when: false
+
+        - name: Client with only the CA line, by inventory name
+          ansible.builtin.copy:
+            dest: "{{ _known_hosts }}"
+            content: "@cert-authority {{ inventory_hostname }} {{ _ca_pub }}\n"
+            mode: "0600"
+
+        - name: Connect with strict host key checking, by inventory name
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=yes -o HostKeyAlias={{ inventory_hostname }} true"
+          changed_when: false
+
+        - name: Client that trusts another CA
+          ansible.builtin.copy:
+            dest: "{{ _known_hosts }}"
+            content: "@cert-authority {{ ansible_host }} {{ lookup('ansible.builtin.file', _dir ~ '/other-ca.pub') }}\n"
+            mode: "0600"
+
+        - name: Check that the connection is refused
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=yes true"
+          register: _other_ca
+          changed_when: false
+          failed_when: _other_ca.rc == 0 or 'Host key verification failed' not in _other_ca.stderr
+
+        - name: Client without the CA (empty known_hosts)
+          ansible.builtin.copy:
+            dest: "{{ _known_hosts }}"
+            content: ""
+            mode: "0600"
+
+        - name: Check that it does not connect without asking first
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=yes true"
+          register: _no_ca_strict
+          changed_when: false
+          failed_when: _no_ca_strict.rc == 0 or 'Host key verification failed' not in _no_ca_strict.stderr
+
+        # accept-new stands in for answering "yes" to the first-use prompt
+        - name: Connect on first use like a client without the CA
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=accept-new true"
+          register: _no_ca_tofu
+          changed_when: false
+
+        - name: Check that the client stored the plain host key and printed only its usual notice
+          ansible.builtin.assert:
+            that:
+              - (lookup('ansible.builtin.file', _known_hosts).split()[1:3] | join(' '))
+                == ((_host_key.content | b64decode).split()[0:2] | join(' '))
+              - "_no_ca_tofu.stderr_lines | reject('match', 'Warning: Permanently added') | list | length == 0"
+            quiet: true
+
+        - name: Client without the CA, verbose
+          ansible.builtin.copy:
+            dest: "{{ _known_hosts }}-v"
+            content: ""
+            mode: "0600"
+
+        - name: Connect on first use again, verbose
+          ansible.builtin.command: "{{ _ssh }} -v -o StrictHostKeyChecking=accept-new true"
+          vars:
+            _kh: "{{ _known_hosts }}-v"
+          register: _no_ca_tofu_v
+          changed_when: false
+
+        - name: Check that the server offered the certificate and the client fell back to the plain key
+          ansible.builtin.assert:
+            that: "'No matching CA found' in _no_ca_tofu_v.stderr"
+            quiet: true
+
+        - name: Connect again with strict host key checking and the stored plain key
+          ansible.builtin.command: "{{ _ssh }} -o StrictHostKeyChecking=yes true"
+          changed_when: false
+
+    - name: Re-sign when the certificate runs out within renew_days
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: sshd-host-ca.yml
+      vars:
+        base_ssh_host_ca_enabled: true
+        base_ssh_host_ca_public_key: "{{ _ca_pub }}"
+        base_ssh_host_ca_private_key: "{{ lookup('ansible.builtin.file', _dir ~ '/test-ca') }}"
+        base_ssh_host_ca_extra_principals: ["{{ inventory_hostname }}.example.org"]
+        base_ssh_host_ca_renew_days: 400
+
+    - name: Read the renewed host certificate
+      ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
+      register: _cert_renewed
+      changed_when: false
+
+    - name: Check that it was renewed
+      ansible.builtin.assert:
+        that: _cert_renewed.stdout != _cert.stdout
+        quiet: true
+
+    - name: Re-sign when the principals change
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: sshd-host-ca.yml
+      vars:
+        base_ssh_host_ca_enabled: true
+        base_ssh_host_ca_public_key: "{{ _ca_pub }}"
+        base_ssh_host_ca_private_key: "{{ lookup('ansible.builtin.file', _dir ~ '/test-ca') }}"
+        base_ssh_host_ca_extra_principals: ["{{ inventory_hostname }}.example.org", new-name.example.org]
+
+    - name: Read the new host certificate
+      ansible.builtin.command: ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub
+      register: _cert_new
+      changed_when: false
+
+    - name: Check that it was re-signed with the new principal
+      ansible.builtin.assert:
+        that:
+          - _cert_new.stdout != _cert_renewed.stdout
+          - "'new-name.example.org' in _cert_new.stdout.split()"
+        quiet: true

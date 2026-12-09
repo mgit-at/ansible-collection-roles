@@ -6,6 +6,19 @@ base_ssh_use_pam: "yes"
 base_ssh_password_authentication: "no"
 base_sshd_extended_conf: false
 
+# ssh host certificate signed by an ssh CA on the controller, so clients with an
+# "@cert-authority" line trust the host without a first-use prompt. Clients without it see
+# the same host key as before.
+base_ssh_host_ca_enabled: false
+# CA public key (one line) and private key (OpenSSH format, from a vault); the private key is
+# only needed when a certificate has to be (re-)signed
+base_ssh_host_ca_public_key: ""
+base_ssh_host_ca_private_key: ""
+base_ssh_host_ca_extra_principals: []
+base_ssh_host_ca_principals: "{{ [inventory_hostname, ansible_host | default(inventory_hostname)] + base_ssh_host_ca_extra_principals }}"
+base_ssh_host_ca_validity_days: 365
+base_ssh_host_ca_renew_days: 60
+
 base_customer_mirror: apt.changeme.example.com
 base_customer_mirror_ip: 1.2.3.4
 base_customer_mirror_protocol: http
