@@ -5,6 +5,20 @@
   failed_when: ansible_os_family != "Debian"
 
 ## apt
+# On a fresh cloud server cloud-init's first boot may still run when we connect; its apt_configure
+# then writes sources.list and ubuntu.sources again after the tasks below
+- name: Apt - wait until cloud-init has finished
+  ansible.builtin.command: cloud-init status --wait
+  args:
+    removes: /usr/bin/cloud-init
+  register: _base_cloud_init
+  changed_when: false
+  # 2: finished with recoverable errors, which are not ours to fix here
+  failed_when: _base_cloud_init.rc not in [0, 2]
+  check_mode: false
+  # fail instead of hanging where cloud-init is installed but never starts
+  timeout: 900
+
 - name: Apt - install zone and distro specific apt sources.list
   when: not (base_apt_deb822 | bool)
   ansible.builtin.template:
