@@ -75,7 +75,9 @@
         label: "{{ item.name }}"
 
     # Not cloud-init: what the images' cloud-init does with root keys differs between
-    # distributions; this is the same everywhere. The Debian cloud images have no sshd.
+    # distributions; this is the same everywhere. The Debian cloud images have no sshd. The
+    # incus agent answers before cloud-init's first boot is done, which still rewrites the apt
+    # sources then; its exit code only reports warnings.
     - name: Allow root ssh with the generated key
       ansible.builtin.command:
         argv: >-
@@ -83,6 +85,9 @@
              + ['--env', 'KEY=' ~ generated_ssh_key.public_key, '--', 'sh', '-ec', _incus_ssh_setup] }}
       vars:
         _incus_ssh_setup: |
+          if command -v cloud-init >/dev/null; then
+            cloud-init status --wait >/dev/null || true
+          fi
           if ! test -x /usr/sbin/sshd; then
             apt-get update -q
             DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server
