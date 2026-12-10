@@ -13,6 +13,11 @@
     ssh_key_type: ed25519
     # tried in order when Hetzner has no capacity for a server where it placed it first
     molecule_hcloud_fallback_locations: [fsn1, nbg1, hel1]
+    # CI runs in parallel in the same Hetzner project: the server names carry the run, the
+    # molecule instance names (inventory) stay the platform names
+    molecule_hcloud_name_suffix: >-
+      {{ ('-r' ~ lookup('env', 'GITHUB_RUN_ID') ~ '-' ~ lookup('env', 'GITHUB_RUN_ATTEMPT'))
+         if lookup('env', 'GITHUB_RUN_ID') else '' }}
   tasks:
     - name: Create SSH key
       community.crypto.openssh_keypair:
@@ -34,7 +39,7 @@
 
     - name: Create molecule instance(s)
       hetzner.hcloud.server:
-        name: "{{ item.name }}"
+        name: "{{ item.name ~ molecule_hcloud_name_suffix }}"
         server_type: "{{ item.server_type }}"
         ssh_keys:
           - "{{ ssh_key_name }}"
@@ -143,7 +148,8 @@
       ansible.builtin.set_fact:
         instance_conf: >-
           {{ instance_conf | default([]) + [{
-               'instance': _server.name,
+               'instance': item.name,
+               'server_name': _server.name,
                'ssh_key_name': ssh_key_name,
                'address': _server.ipv4_address,
                'user': ssh_user,
@@ -155,7 +161,7 @@
       vars:
         _server: >-
           {{ (hetzner_jobs.results | selectattr('hcloud_server', 'defined') | map(attribute='hcloud_server') | list
-              + _fallback_servers) | selectattr('name', 'eq', item.name) | first }}
+              + _fallback_servers) | selectattr('name', 'eq', item.name ~ molecule_hcloud_name_suffix) | first }}
       loop: "{{ molecule_yml.platforms }}"
       loop_control:
         label: "{{ item.name }}"
