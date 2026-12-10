@@ -75,18 +75,22 @@
         label: "{{ item.name }}"
 
     # Not cloud-init: what the images' cloud-init does with root keys differs between
-    # distributions; this is the same everywhere.
+    # distributions; this is the same everywhere. The Debian cloud images have no sshd.
     - name: Allow root ssh with the generated key
       ansible.builtin.command:
         argv: >-
           {{ ['incus', 'exec', item.ref] + molecule_incus_project_args
-             + ['--env', 'KEY=' ~ generated_ssh_key.public_key, '--', 'sh', '-ec',
-                'command -v sshd >/dev/null || command -v /usr/sbin/sshd >/dev/null
-                 || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server; };
-                 install -d -m 0700 /root/.ssh;
-                 printf "%s\n" "$KEY" > /root/.ssh/authorized_keys;
-                 chmod 0600 /root/.ssh/authorized_keys;
-                 systemctl enable --now ssh'] }}
+             + ['--env', 'KEY=' ~ generated_ssh_key.public_key, '--', 'sh', '-ec', _incus_ssh_setup] }}
+      vars:
+        _incus_ssh_setup: |
+          if ! test -x /usr/sbin/sshd; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server
+          fi
+          install -d -m 0700 /root/.ssh
+          printf '%s\n' "$KEY" > /root/.ssh/authorized_keys
+          chmod 0600 /root/.ssh/authorized_keys
+          systemctl enable --now ssh
       changed_when: true
       loop: "{{ _incus_instances }}"
       loop_control:
