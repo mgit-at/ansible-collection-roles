@@ -1,0 +1,35 @@
+---
+- name: Destroy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  vars_files:
+    - vars/main.yml
+  tasks:
+    - name: Populate the instance config
+      ansible.builtin.set_fact:
+        instance_conf: "{{ lookup('file', molecule_instance_config, errors='ignore') | default('[]', true) | from_yaml | default([], true) }}"
+
+    # Also by platform name: when create fails part way, the instance config is never written
+    - name: Destroy molecule instance(s)
+      kubernetes.core.k8s:
+        api_version: kubevirt.io/v1
+        kind: VirtualMachine
+        namespace: "{{ molecule_kubevirt_namespace }}"
+        name: "{{ item }}"
+        state: absent
+        wait: true
+      loop: >-
+        {{ (instance_conf | map(attribute='server_name') | list
+            + molecule_yml.platforms | map(attribute='name') | map('lower')
+              | map('regex_replace', '[^a-z0-9-]', '-')
+              | map('regex_replace', '$', molecule_kubevirt_name_suffix) | list) | unique }}
+
+    - name: Dump instance config
+      ansible.builtin.copy:
+        content: |
+          # Molecule managed
+          []
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"

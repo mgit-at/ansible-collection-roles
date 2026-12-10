@@ -1,0 +1,157 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  vars_files:
+    - vars/main.yml
+  vars:
+    ssh_port: 22
+    ssh_user: root
+    ssh_path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/ssh_key"
+  tasks:
+    - name: Create SSH key
+      community.crypto.openssh_keypair:
+        path: "{{ ssh_path }}"
+        type: ed25519
+        force: true
+      register: generated_ssh_key
+
+    # Platforms are written for Hetzner (image: debian-13): the root disk is a clone of the
+    # golden image in the DataSource of the same name (kept up to date by DataImportCrons in
+    # the cluster). kubevirt_source, kubevirt_disk, kubevirt_cpu and kubevirt_memory override
+    # the defaults. One CPU: the roles barely use a second one, and fewer vCPUs schedule
+    # better on the shared node.
+    - name: Build the instance list
+      ansible.builtin.set_fact:
+        _kubevirt_instances: >-
+          {{ _kubevirt_instances | default([]) + [{
+               'platform': item.name,
+               'name': (item.name | lower | regex_replace('[^a-z0-9-]', '-')) ~ molecule_kubevirt_name_suffix,
+               'source': item.kubevirt_source | default(item.image),
+               'disk': item.kubevirt_disk | default('10Gi'),
+               'cpu': item.kubevirt_cpu | default(1),
+               'memory': item.kubevirt_memory | default('1Gi'),
+             }] }}
+      loop: "{{ molecule_yml.platforms }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Create molecule instance(s)
+      kubernetes.core.k8s:
+        namespace: "{{ molecule_kubevirt_namespace }}"
+        definition:
+          apiVersion: kubevirt.io/v1
+          kind: VirtualMachine
+          metadata:
+            name: "{{ item.name }}"
+            labels:
+              app.kubernetes.io/managed-by: molecule
+          spec:
+            runStrategy: Always
+            dataVolumeTemplates:
+              - metadata:
+                  name: "{{ item.name }}-root"
+                spec:
+                  sourceRef:
+                    kind: DataSource
+                    name: "{{ item.source }}"
+                  storage:
+                    storageClassName: "{{ molecule_kubevirt_storage_class }}"
+                    resources:
+                      requests:
+                        storage: "{{ item.disk }}"
+                  priorityClassName: "{{ molecule_kubevirt_priority_class }}"
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/managed-by: molecule
+                  molecule.instance: "{{ item.name }}"
+              spec:
+                priorityClassName: "{{ molecule_kubevirt_priority_class }}"
+                domain:
+                  cpu:
+                    cores: "{{ item.cpu | int }}"
+                  memory:
+                    guest: "{{ item.memory }}"
+                  devices:
+                    disks:
+                      - name: root
+                        disk: {bus: virtio}
+                      - name: cloudinit
+                        disk: {bus: virtio}
+                    interfaces:
+                      - name: default
+                        masquerade: {}
+                networks:
+                  - name: default
+                    pod: {}
+                volumes:
+                  - name: root
+                    dataVolume:
+                      name: "{{ item.name }}-root"
+                  - name: cloudinit
+                    cloudInitNoCloud:
+                      userData: |
+                        #cloud-config
+                        disable_root: false
+                        ssh_pwauth: false
+                        users:
+                          - name: root
+                            ssh_authorized_keys:
+                              - {{ generated_ssh_key.public_key }}
+      loop: "{{ _kubevirt_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Wait for the instance(s) to run with an address
+      kubernetes.core.k8s_info:
+        api_version: kubevirt.io/v1
+        kind: VirtualMachineInstance
+        namespace: "{{ molecule_kubevirt_namespace }}"
+        name: "{{ item.name }}"
+      register: _kubevirt_vmi
+      until: >-
+        _kubevirt_vmi.resources | length > 0
+        and _kubevirt_vmi.resources[0].status.phase | default('') == 'Running'
+        and (_kubevirt_vmi.resources[0].status.interfaces | default([{}]))[0].ipAddress is defined
+      # includes cloning the disk
+      retries: 300
+      delay: 2
+      loop: "{{ _kubevirt_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Populate instance config
+      ansible.builtin.set_fact:
+        instance_conf: >-
+          {{ instance_conf | default([]) + [{
+               'instance': item.item.platform,
+               'server_name': item.item.name,
+               'address': item.resources[0].status.interfaces[0].ipAddress,
+               'user': ssh_user,
+               'port': ssh_port,
+               'identity_file': ssh_path,
+             }] }}
+      loop: "{{ _kubevirt_vmi.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Dump instance config
+      ansible.builtin.copy:
+        content: |
+          # Molecule managed
+          {{ instance_conf | to_json | from_json | to_yaml }}
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        port: "{{ ssh_port }}"
+        host: "{{ item.address }}"
+        search_regex: SSH
+        timeout: 600
+      loop: "{{ instance_conf }}"
+      loop_control:
+        label: "{{ item.instance }}"
