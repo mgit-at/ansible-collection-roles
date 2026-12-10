@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - base - the cleanup of the previous ethtool-setringmax version also removes its generator from /usr/lib/systemd/system-generators (and /lib), where hosts set up before this collection have it. Left there, it recreated the links to the removed template unit and ethtool-setringmax.service failed to start.
