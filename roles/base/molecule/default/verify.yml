@@ -5,8 +5,11 @@
   tasks:
     # before the reboot, which would clean up /run anyway
     - name: Check that the previous ethtool-setringmax generator is gone
+      loop:
+        - /etc/systemd/system-generators
+        - /usr/lib/systemd/system-generators
       ansible.builtin.stat:
-        path: /etc/systemd/system-generators/ethtool-setringmax-generator
+        path: "{{ item }}/ethtool-setringmax-generator"
       register: _base_old_generator
       failed_when: _base_old_generator.stat.exists
     - name: Check that the unrelated generator mask is kept
