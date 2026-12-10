@@ -21,9 +21,13 @@
         state: link
         force: true
 
+    # /usr/lib: where hosts set up before this collection have it
     - name: Install the previous ethtool-setringmax generator
+      loop:
+        - /etc/systemd/system-generators
+        - /usr/lib/systemd/system-generators
       ansible.builtin.copy:
-        dest: /etc/systemd/system-generators/ethtool-setringmax-generator
+        dest: "{{ item }}/ethtool-setringmax-generator"
         mode: "0755"
         content: |
           #!/bin/sh
