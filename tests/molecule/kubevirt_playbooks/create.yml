@@ -18,16 +18,19 @@
         force: true
       register: generated_ssh_key
 
-    # Platforms are written for Hetzner (image: debian-13); kubevirt_image, kubevirt_cpu and
-    # kubevirt_memory override the derived values. One CPU: the roles barely use a second one,
-    # and fewer vCPUs schedule better on the shared node.
+    # Platforms are written for Hetzner (image: debian-13): the root disk is a clone of the
+    # golden image in the DataSource of the same name (kept up to date by DataImportCrons in
+    # the cluster). kubevirt_source, kubevirt_disk, kubevirt_cpu and kubevirt_memory override
+    # the defaults. One CPU: the roles barely use a second one, and fewer vCPUs schedule
+    # better on the shared node.
     - name: Build the instance list
       ansible.builtin.set_fact:
         _kubevirt_instances: >-
           {{ _kubevirt_instances | default([]) + [{
                'platform': item.name,
                'name': (item.name | lower | regex_replace('[^a-z0-9-]', '-')) ~ molecule_kubevirt_name_suffix,
-               'image': item.kubevirt_image | default('quay.io/containerdisks/' ~ item.image | regex_replace('-', ':', count=1)),
+               'source': item.kubevirt_source | default(item.image),
+               'disk': item.kubevirt_disk | default('10Gi'),
                'cpu': item.kubevirt_cpu | default(1),
                'memory': item.kubevirt_memory | default('1Gi'),
              }] }}
@@ -47,6 +50,19 @@
               app.kubernetes.io/managed-by: molecule
           spec:
             runStrategy: Always
+            dataVolumeTemplates:
+              - metadata:
+                  name: "{{ item.name }}-root"
+                spec:
+                  sourceRef:
+                    kind: DataSource
+                    name: "{{ item.source }}"
+                  storage:
+                    storageClassName: "{{ molecule_kubevirt_storage_class }}"
+                    resources:
+                      requests:
+                        storage: "{{ item.disk }}"
+                  priorityClassName: "{{ molecule_kubevirt_priority_class }}"
             template:
               metadata:
                 labels:
@@ -73,8 +89,8 @@
                     pod: {}
                 volumes:
                   - name: root
-                    containerDisk:
-                      image: "{{ item.image }}"
+                    dataVolume:
+                      name: "{{ item.name }}-root"
                   - name: cloudinit
                     cloudInitNoCloud:
                       userData: |
@@ -100,7 +116,8 @@
         _kubevirt_vmi.resources | length > 0
         and _kubevirt_vmi.resources[0].status.phase | default('') == 'Running'
         and (_kubevirt_vmi.resources[0].status.interfaces | default([{}]))[0].ipAddress is defined
-      retries: 150
+      # includes cloning the disk
+      retries: 300
       delay: 2
       loop: "{{ _kubevirt_instances }}"
       loop_control:
