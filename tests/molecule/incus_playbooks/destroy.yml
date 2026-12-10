@@ -1,0 +1,36 @@
+---
+- name: Destroy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  vars_files:
+    - vars/main.yml
+  tasks:
+    - name: Populate the instance config
+      ansible.builtin.set_fact:
+        instance_conf: "{{ lookup('file', molecule_instance_config, errors='ignore') | default('[]', true) | from_yaml | default([], true) }}"
+
+    # Also by platform name: when create fails part way, the instance config is never written
+    - name: Destroy molecule instance(s)
+      ansible.builtin.command:
+        argv: "{{ ['incus', 'delete', '--force', item] + molecule_incus_project_args }}"
+      register: _incus_delete
+      changed_when: _incus_delete.rc == 0
+      failed_when:
+        - _incus_delete.rc != 0
+        - "'not found' not in _incus_delete.stderr | lower"
+      loop: >-
+        {{ (instance_conf | map(attribute='server_name') | list
+            + molecule_yml.platforms | map(attribute='name')
+              | map('regex_replace', '[^A-Za-z0-9-]', '-')
+              | map('regex_replace', '^', (molecule_incus_remote ~ ':') if molecule_incus_remote else '')
+              | map('regex_replace', '$', molecule_incus_name_suffix) | list) | unique }}
+
+    - name: Dump instance config
+      ansible.builtin.copy:
+        content: |
+          # Molecule managed
+          []
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"

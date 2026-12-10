@@ -25,7 +25,7 @@ provisioner:
     ANSIBLE_KEEP_REMOTE_FILES: "1"
     ANSIBLE_PIPELINING: "False"
   playbooks:
-    create: ../../../../tests/molecule/hcloud_playbooks/create.yml
-    destroy: ../../../../tests/molecule/hcloud_playbooks/destroy.yml
+    create: ../../../../tests/molecule/${MOLECULE_BACKEND:-hcloud}_playbooks/create.yml
+    destroy: ../../../../tests/molecule/${MOLECULE_BACKEND:-hcloud}_playbooks/destroy.yml
 verifier:
   name: ansible

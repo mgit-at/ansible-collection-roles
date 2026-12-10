@@ -1,0 +1,18 @@
+---
+# Shared by create.yml and destroy.yml of the Incus backend (MOLECULE_BACKEND=incus).
+# Instances are VMs, not containers: the roles change kernel settings and systemd units and
+# the tests reboot. The controller must reach the instance network over ssh (sshd is part of
+# what the base role configures and the ssh-host-ca scenario logs in with ssh).
+
+# Optional Incus remote and project, e.g. MOLECULE_INCUS_REMOTE=vmhost MOLECULE_INCUS_PROJECT=ci
+molecule_incus_remote: "{{ lookup('env', 'MOLECULE_INCUS_REMOTE') }}"
+molecule_incus_project: "{{ lookup('env', 'MOLECULE_INCUS_PROJECT') }}"
+molecule_incus_project_args: "{{ ['--project', molecule_incus_project] if molecule_incus_project else [] }}"
+
+# Several runs share one project: CI names carry the workflow run, local names a hash of the
+# scenario's ephemeral directory, which differs per user and checkout but stays the same
+# between create and destroy.
+molecule_incus_name_suffix: >-
+  {{ ('-r' ~ lookup('env', 'GITHUB_RUN_ID') ~ '-' ~ lookup('env', 'GITHUB_RUN_ATTEMPT'))
+     if lookup('env', 'GITHUB_RUN_ID')
+     else '-' ~ (lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') | hash('sha1'))[:8] }}
