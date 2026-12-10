@@ -1,0 +1,14 @@
+---
+# Shared by create.yml and destroy.yml of the KubeVirt backend (MOLECULE_BACKEND=kubevirt), used
+# by CI in the dev cluster: the runner pods' service account may manage VMs in this namespace.
+# Elsewhere the current kubeconfig context is used. Molecule connects over ssh, so the machine
+# running molecule must reach the VMs' pod IPs (true for the runner pods).
+molecule_kubevirt_namespace: "{{ lookup('env', 'MOLECULE_KUBEVIRT_NAMESPACE') | default('molecule-vms', true) }}"
+molecule_kubevirt_priority_class: "{{ lookup('env', 'MOLECULE_KUBEVIRT_PRIORITY_CLASS') | default('molecule-ci', true) }}"
+
+# Several runs share the namespace: CI names carry the workflow run, local names a hash of the
+# scenario's ephemeral directory, which stays the same between create and destroy.
+molecule_kubevirt_name_suffix: >-
+  {{ ('-r' ~ lookup('env', 'GITHUB_RUN_ID') ~ '-' ~ lookup('env', 'GITHUB_RUN_ATTEMPT'))
+     if lookup('env', 'GITHUB_RUN_ID')
+     else '-' ~ (lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') | hash('sha1'))[:8] }}
