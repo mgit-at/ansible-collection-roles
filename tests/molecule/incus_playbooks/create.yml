@@ -1,0 +1,154 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  vars_files:
+    - vars/main.yml
+  vars:
+    ssh_port: 22
+    ssh_user: root
+    ssh_path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/ssh_key"
+  tasks:
+    - name: Create SSH key
+      community.crypto.openssh_keypair:
+        path: "{{ ssh_path }}"
+        type: ed25519
+        force: true
+      register: generated_ssh_key
+
+    # Platforms are written for Hetzner (image: debian-13); incus_image, incus_cpu and
+    # incus_memory override the derived values. Instance names allow no dots.
+    - name: Build the instance list
+      ansible.builtin.set_fact:
+        _incus_instances: >-
+          {{ _incus_instances | default([]) + [{
+               'platform': item.name,
+               'name': item.name | regex_replace('[^A-Za-z0-9-]', '-') ~ molecule_incus_name_suffix,
+               'ref': (molecule_incus_remote ~ ':' if molecule_incus_remote else '')
+                      ~ item.name | regex_replace('[^A-Za-z0-9-]', '-') ~ molecule_incus_name_suffix,
+               'image': item.incus_image | default('images:' ~ item.image | regex_replace('^([a-z]+)-', '\1/') ~ '/cloud'),
+               'cpu': item.incus_cpu | default(2),
+               'memory': item.incus_memory | default('4GiB'),
+             }] }}
+      loop: "{{ molecule_yml.platforms }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Create molecule instance(s)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['incus', 'launch', item.image, item.ref, '--vm',
+              '-c', 'limits.cpu=' ~ item.cpu, '-c', 'limits.memory=' ~ item.memory]
+             + molecule_incus_project_args }}
+      changed_when: true
+      loop: "{{ _incus_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _incus_launch
+      async: 1800
+      poll: 0
+
+    - name: Wait for instance(s) creation to complete
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      register: _incus_launch_jobs
+      until: _incus_launch_jobs.finished
+      retries: 300
+      delay: 2
+      loop: "{{ _incus_launch.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    # the incus agent in the VM comes up a few seconds after the launch returns
+    - name: Wait for the incus agent
+      ansible.builtin.command:
+        argv: "{{ ['incus', 'exec', item.ref] + molecule_incus_project_args + ['--', 'true'] }}"
+      changed_when: false
+      register: _incus_agent
+      until: _incus_agent.rc == 0
+      retries: 90
+      delay: 2
+      loop: "{{ _incus_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Not cloud-init: what the images' cloud-init does with root keys differs between
+    # distributions; this is the same everywhere. The Debian cloud images have no sshd. The
+    # incus agent answers before cloud-init's first boot is done, which still rewrites the apt
+    # sources then; its exit code only reports warnings.
+    - name: Allow root ssh with the generated key
+      ansible.builtin.command:
+        argv: >-
+          {{ ['incus', 'exec', item.ref] + molecule_incus_project_args
+             + ['--env', 'KEY=' ~ generated_ssh_key.public_key, '--', 'sh', '-ec', _incus_ssh_setup] }}
+      vars:
+        _incus_ssh_setup: |
+          if command -v cloud-init >/dev/null; then
+            cloud-init status --wait >/dev/null || true
+          fi
+          if ! test -x /usr/sbin/sshd; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server
+          fi
+          install -d -m 0700 /root/.ssh
+          printf '%s\n' "$KEY" > /root/.ssh/authorized_keys
+          chmod 0600 /root/.ssh/authorized_keys
+          systemctl enable --now ssh
+      changed_when: true
+      loop: "{{ _incus_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Get the instance addresses
+      ansible.builtin.command:
+        argv: >-
+          {{ ['incus', 'list'] + ([molecule_incus_remote ~ ':'] if molecule_incus_remote else [])
+             + ['^' ~ item.name ~ '$', '--format', 'json'] + molecule_incus_project_args }}
+      changed_when: false
+      register: _incus_list
+      until: >-
+        (_incus_list.stdout | from_json | map(attribute='state.network') | first | default({}, true)
+         | dict2items | rejectattr('key', 'eq', 'lo') | map(attribute='value.addresses') | flatten
+         | selectattr('family', 'eq', 'inet') | selectattr('scope', 'eq', 'global') | list | length) > 0
+      retries: 60
+      delay: 2
+      loop: "{{ _incus_instances }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Populate instance config
+      ansible.builtin.set_fact:
+        instance_conf: >-
+          {{ instance_conf | default([]) + [{
+               'instance': item.item.platform,
+               'server_name': item.item.ref,
+               'address': item.stdout | from_json | map(attribute='state.network') | first
+                          | dict2items | rejectattr('key', 'eq', 'lo') | map(attribute='value.addresses') | flatten
+                          | selectattr('family', 'eq', 'inet') | selectattr('scope', 'eq', 'global')
+                          | map(attribute='address') | first,
+               'user': ssh_user,
+               'port': ssh_port,
+               'identity_file': ssh_path,
+             }] }}
+      loop: "{{ _incus_list.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Dump instance config
+      ansible.builtin.copy:
+        content: |
+          # Molecule managed
+          {{ instance_conf | to_json | from_json | to_yaml }}
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        port: "{{ ssh_port }}"
+        host: "{{ item.address }}"
+        search_regex: SSH
+      loop: "{{ instance_conf }}"
+      loop_control:
+        label: "{{ item.instance }}"

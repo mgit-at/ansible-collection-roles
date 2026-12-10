@@ -99,17 +99,44 @@ See [Ansible Using collections](https://docs.ansible.com/ansible/devel/user_guid
 
 ### Molecule
 
-Roles are tested weekly using molecule and ephemeral small cloud servers on Hetzner.
+Every role with a `molecule/` directory is tested with molecule on pull requests, on pushes to `main` and weekly, on small throwaway VMs. Each scenario runs the role twice (the second run must change nothing), checks the result, reboots and checks again.
 
-In case you want to develop/test content locally, you can do so like this:
+Two backends create the VMs, chosen with `MOLECULE_BACKEND`:
 
-`export HCLOUD_TOKEN=...`
+- `hcloud` (default): servers on Hetzner Cloud, needs `HCLOUD_TOKEN` (a read-write token for a project that holds nothing else).
+- `incus`: VMs on an Incus host, typically your own machine. Much faster for repeated runs (no queue, cached images, VMs start in seconds).
 
-Change to your role of choice and run molecule commands there.
+#### Run it locally
 
-In case you need to connect via SSH to a running instance, take a look at the `~/.cache/molecule/role_name_goes_here/default/inventory/ansible_inventory.yml` file, the SSH key to use is noted in there as well.
+Install the versions CI uses, in a venv or with `uv tool install`:
 
-e.g. you can connect like this: `ssh -o "IdentitiesOnly=yes" -i ~/.cache/molecule/role_name_goes_here/default/ssh_key root@256.256.256.256`
+```sh
+pip install 'molecule==26.10.0' 'ansible-core~=2.21.0' hcloud
+```
+
+Or let pre-commit do it: `pre-commit run --hook-stage manual molecule-base` runs the base role's job exactly like CI (the hooks are listed in `.pre-commit-config.yaml`; `MOLECULE_BACKEND` and the variables below are passed through).
+
+With Incus (needs KVM; `incus launch images:debian/13/cloud t --vm` must work for your user):
+
+```sh
+cd roles/base
+MOLECULE_BACKEND=incus molecule test              # whole sequence, VMs are deleted at the end
+MOLECULE_BACKEND=incus molecule converge          # keep the VMs and iterate on the role
+MOLECULE_BACKEND=incus molecule verify
+MOLECULE_BACKEND=incus molecule destroy
+```
+
+`MOLECULE_INCUS_REMOTE` and `MOLECULE_INCUS_PROJECT` select another remote or project. Molecule logs in with ssh (the roles configure sshd, and some tests check ssh logins), so the machine running molecule must reach the VMs' network: true for your own Incus host, not for a remote one whose bridge isn't routed to you. The VMs get 2 CPUs and 4 GiB like the Hetzner `cx23`; a platform can set `incus_image`, `incus_cpu` and `incus_memory`.
+
+With Hetzner:
+
+```sh
+export HCLOUD_TOKEN=...
+cd roles/base
+molecule test
+```
+
+To log in to a running VM, the address and key are in `~/.cache/molecule/<role>/<scenario>/inventory/ansible_inventory.yml`, for example: `ssh -o IdentitiesOnly=yes -i ~/.cache/molecule/base/default/ssh_key root@<address>`.
 
 ## Release notes
 
