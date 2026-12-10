@@ -5,6 +5,12 @@
   connection: local
   gather_facts: false
   no_log: "{{ molecule_no_log }}"
+  vars:
+    # CI runs in parallel in the same Hetzner project: the server names carry the run, the
+    # molecule instance names (inventory) stay the platform names
+    molecule_hcloud_name_suffix: >-
+      {{ ('-r' ~ lookup('env', 'GITHUB_RUN_ID') ~ '-' ~ lookup('env', 'GITHUB_RUN_ATTEMPT'))
+         if lookup('env', 'GITHUB_RUN_ID') else '' }}
   tasks:
     - name: Populate the instance config
       ansible.builtin.set_fact:
@@ -27,7 +33,9 @@
         api_token: "{{ lookup('env', 'HCLOUD_TOKEN') }}"
         state: absent
       register: server
-      loop: "{{ (instance_conf | map(attribute='instance') | list + molecule_yml.platforms | map(attribute='name') | list) | unique }}"
+      loop: >-
+        {{ (instance_conf | map(attribute='server_name') | list
+            + molecule_yml.platforms | map(attribute='name') | map('regex_replace', '$', molecule_hcloud_name_suffix) | list) | unique }}
       async: 7200
       poll: 0
 

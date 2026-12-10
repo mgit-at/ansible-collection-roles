@@ -6,13 +6,13 @@
     # a failed placement can leave the server behind, and reusing it by name would fail later
     - name: Remove what the failed try left of {{ _platform.name }}
       hetzner.hcloud.server:
-        name: "{{ _platform.name }}"
+        name: "{{ _platform.name ~ molecule_hcloud_name_suffix }}"
         api_token: "{{ lookup('env', 'HCLOUD_TOKEN') }}"
         state: absent
 
     - name: Create in fallback location {{ _location ~ ' / ' ~ _platform.name }}
       hetzner.hcloud.server:
-        name: "{{ _platform.name }}"
+        name: "{{ _platform.name ~ molecule_hcloud_name_suffix }}"
         server_type: "{{ _platform.server_type }}"
         ssh_keys:
           - "{{ ssh_key_name }}"
