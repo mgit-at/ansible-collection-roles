@@ -10,51 +10,92 @@ name: Molecule CI
   # This ensures that even if there haven't been commits that we are still testing against latest changes/packages upstream
   schedule:
     - cron: "0 6 * * 1"
+  # Manual runs, e.g. on Hetzner when the dev cluster is down
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: Where the test VMs run
+        type: choice
+        options: [kubevirt, hcloud]
+        default: kubevirt
 env:
   NAMESPACE: mgit_at
   COLLECTION_NAME: roles
 
 jobs:
-  ###
-  # pre-commit tests (using the pre-commit tool)
+  # Which molecule hooks to run: pull requests only test the roles they change, everything else
+  # (or a change outside roles/ that isn't documentation) runs all of them.
   #
+  # The molecule jobs run on our self-hosted runners (scale set mgit-molecule: pods in the dev
+  # cluster that start KubeVirt VMs). Code from forks never runs there, and pull requests from
+  # forks get no molecule run at all: only pushes to main, the schedule, manual runs and pull
+  # requests from branches of this repository (i.e. from people with write access).
+  select:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      hooks: ${{ steps.select.outputs.hooks }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Select the molecule hooks
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # see .pre-commit-config.yaml for hook names: molecule-<role, _ replaced by ->
+          all='["molecule-apt-repo-docker","molecule-base","molecule-interfaces2networkd","molecule-nginx-base","molecule-root-password","molecule-trivy-sbom","molecule-upgrade-host"]'
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "hooks=$all" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hooks=()
+          while read -r file; do
+            case "$file" in
+              *.md|*.rst|changelogs/*|docs/*) ;;
+              roles/*)
+                role=${file#roles/}; role=${role%%/*}
+                hook=molecule-${role//_/-}
+                if grep -q "\"$hook\"" <<< "$all"; then hooks+=("$hook"); fi
+                ;;
+              *) echo "hooks=$all" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+          done < <(git diff --name-only "$BASE_SHA"...HEAD)
+          printf '%s\n' "${hooks[@]}" | sort -u | jq -R . | jq -sc 'map(select(. != ""))' | sed 's/^/hooks=/' >> "$GITHUB_OUTPUT"
 
   pre-commit-molecule:
-    runs-on: ubuntu-latest
+    needs: select
+    if: needs.select.outputs.hooks != '[]'
+    runs-on: ${{ inputs.backend == 'hcloud' && 'ubuntu-latest' || 'mgit-molecule' }}
     name: role test (${{ matrix.hook }})
     env:
-      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      MOLECULE_BACKEND: ${{ inputs.backend || 'kubevirt' }}
+      # only the Hetzner fallback gets the token, never the self-hosted runners
+      HCLOUD_TOKEN: ${{ inputs.backend == 'hcloud' && secrets.HCLOUD_TOKEN || '' }}
     strategy:
       # Run all tests always
       fail-fast: false
       matrix:
-        hook:
-          # see .pre-commit-config.yml for hook names
-          - molecule-apt-repo-docker
-          - molecule-base
-          - molecule-interfaces2networkd
-          - molecule-nginx-base
-          - molecule-root-password
-          - molecule-trivy-sbom
-          - molecule-upgrade-host
+        hook: ${{ fromJSON(needs.select.outputs.hooks) }}
 
     steps:
       - name: Check out code
         uses: actions/checkout@v7
-        # with:
-        #   path: ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
+      # molecule logs in to the test VMs with ssh; the runner image has no client
+      - name: Install the ssh client
+        run: command -v ssh || (sudo apt-get update -q && sudo apt-get install -qy openssh-client)
+
       - name: Install pre-commit
         run: pip install pre-commit
 
-      # Run the pre-commit hooks
       - name: Run pre-commit
         run: pre-commit run --verbose --color always --all-files --hook-stage manual ${{ matrix.hook }}
-        # working-directory: ./ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
-        # ^ Not needed for molecule (yet?)
-        # TODO: Proper caching
