@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - base - on a new host the PCP timers pulled in by ``dstat`` were masked while still running, so systemd marked them as failed and the host showed as degraded until the next reboot. The timers are now stopped first. Clear the state on affected hosts with ``systemctl reset-failed 'pmlogger*'`` or a reboot.
