@@ -46,8 +46,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          # see .pre-commit-config.yaml for hook names: molecule-<role, _ replaced by ->
-          all='["molecule-apt-repo-docker","molecule-base","molecule-interfaces2networkd","molecule-nginx-base","molecule-root-password","molecule-trivy-sbom","molecule-upgrade-host"]'
+          # see .pre-commit-config.yaml for hook names: molecule-<role, _ replaced by ->, plus
+          # -<scenario> for scenarios other than default
+          all='["molecule-apt-repo-docker","molecule-base","molecule-base-ssh-host-ca","molecule-interfaces2networkd","molecule-nginx-base","molecule-nginx-base-nginx-extras","molecule-root-password","molecule-trivy-sbom","molecule-upgrade-host"]'
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "hooks=$all" >> "$GITHUB_OUTPUT"
             exit 0
@@ -58,8 +59,12 @@ jobs:
               *.md|*.rst|changelogs/*|docs/*) ;;
               roles/*)
                 role=${file#roles/}; role=${role%%/*}
-                hook=molecule-${role//_/-}
-                if grep -q "\"$hook\"" <<< "$all"; then hooks+=("$hook"); fi
+                for scenario in roles/"$role"/molecule/*/; do
+                  scenario=$(basename "$scenario")
+                  hook=molecule-${role//_/-}
+                  if [ "$scenario" != default ]; then hook+=-$scenario; fi
+                  if grep -q "\"$hook\"" <<< "$all"; then hooks+=("$hook"); fi
+                done
                 ;;
               *) echo "hooks=$all" >> "$GITHUB_OUTPUT"; exit 0 ;;
             esac
