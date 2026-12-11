@@ -18,13 +18,14 @@
         force: true
       register: generated_ssh_key
 
-    # Platforms are written for Hetzner (image: debian-13): the root disk is a clone of the
-    # golden image in the DataSource of the same name (kept up to date by DataImportCrons in
-    # the cluster). kubevirt_source, kubevirt_disk, kubevirt_cpu and kubevirt_memory override
-    # the defaults. One CPU: the roles barely use a second one, and fewer vCPUs schedule
-    # better on the shared node. Ubuntu 26.04 needs 2 GiB: its kernel reserves about 700 MiB for
-    # kexec handover (KHO) when it finds room, and with 1 GiB then runs out of memory unpacking
-    # the initramfs. That depends on the memory layout, so only some boots would fail.
+    # Platforms are written for Hetzner (image: debian-13): the root disk is a copy-on-write
+    # layer over the golden image in the DataSource of the same name (kept up to date by
+    # DataImportCrons in the cluster, which also set the disk size). kubevirt_source,
+    # kubevirt_cpu and kubevirt_memory override the defaults. One CPU: the roles barely use a
+    # second one, and fewer vCPUs schedule better on the shared node. Ubuntu 26.04 needs 2 GiB:
+    # its kernel reserves about 700 MiB for kexec handover (KHO) when it finds room, and with
+    # 1 GiB then runs out of memory unpacking the initramfs. That depends on the memory layout,
+    # so only some boots would fail.
     - name: Build the instance list
       ansible.builtin.set_fact:
         _kubevirt_instances: >-
@@ -32,13 +33,23 @@
                'platform': item.name,
                'name': (item.name | lower | regex_replace('[^a-z0-9-]', '-')) ~ molecule_kubevirt_name_suffix,
                'source': item.kubevirt_source | default(item.image),
-               'disk': item.kubevirt_disk | default('10Gi'),
                'cpu': item.kubevirt_cpu | default(1),
                'memory': item.kubevirt_memory | default('2Gi' if item.image == 'ubuntu-26.04' else '1Gi'),
              }] }}
       loop: "{{ molecule_yml.platforms }}"
       loop_control:
         label: "{{ item.name }}"
+
+    - name: Look up the golden images
+      kubernetes.core.k8s_info:
+        api_version: cdi.kubevirt.io/v1beta1
+        kind: DataSource
+        namespace: "{{ molecule_kubevirt_namespace }}"
+        name: "{{ item.source }}"
+      register: _kubevirt_sources
+      loop: "{{ _kubevirt_instances }}"
+      loop_control:
+        label: "{{ item.source }}"
 
     - name: Create molecule instance(s)
       kubernetes.core.k8s:
@@ -47,36 +58,23 @@
           apiVersion: kubevirt.io/v1
           kind: VirtualMachine
           metadata:
-            name: "{{ item.name }}"
+            name: "{{ item.item.name }}"
             labels:
               app.kubernetes.io/managed-by: molecule
           spec:
             runStrategy: Always
-            dataVolumeTemplates:
-              - metadata:
-                  name: "{{ item.name }}-root"
-                spec:
-                  sourceRef:
-                    kind: DataSource
-                    name: "{{ item.source }}"
-                  storage:
-                    storageClassName: "{{ molecule_kubevirt_storage_class }}"
-                    resources:
-                      requests:
-                        storage: "{{ item.disk }}"
-                  priorityClassName: "{{ molecule_kubevirt_priority_class }}"
             template:
               metadata:
                 labels:
                   app.kubernetes.io/managed-by: molecule
-                  molecule.instance: "{{ item.name }}"
+                  molecule.instance: "{{ item.item.name }}"
               spec:
                 priorityClassName: "{{ molecule_kubevirt_priority_class }}"
                 domain:
                   cpu:
-                    cores: "{{ item.cpu | int }}"
+                    cores: "{{ item.item.cpu | int }}"
                   memory:
-                    guest: "{{ item.memory }}"
+                    guest: "{{ item.item.memory }}"
                   devices:
                     disks:
                       - name: root
@@ -91,8 +89,10 @@
                     pod: {}
                 volumes:
                   - name: root
-                    dataVolume:
-                      name: "{{ item.name }}-root"
+                    # not a clone: cloning the disks of many VMs at once takes minutes
+                    ephemeral:
+                      persistentVolumeClaim:
+                        claimName: "{{ item.resources[0].spec.source.pvc.name }}"
                   - name: cloudinit
                     cloudInitNoCloud:
                       userData: |
@@ -103,9 +103,9 @@
                           - name: root
                             ssh_authorized_keys:
                               - {{ generated_ssh_key.public_key }}
-      loop: "{{ _kubevirt_instances }}"
+      loop: "{{ _kubevirt_sources.results }}"
       loop_control:
-        label: "{{ item.name }}"
+        label: "{{ item.item.name }}"
 
     - name: Wait for the instance(s) to run with an address
       kubernetes.core.k8s_info:
@@ -118,7 +118,6 @@
         _kubevirt_vmi.resources | length > 0
         and _kubevirt_vmi.resources[0].status.phase | default('') == 'Running'
         and (_kubevirt_vmi.resources[0].status.interfaces | default([{}]))[0].ipAddress is defined
-      # includes cloning the disk
       retries: 300
       delay: 2
       loop: "{{ _kubevirt_instances }}"

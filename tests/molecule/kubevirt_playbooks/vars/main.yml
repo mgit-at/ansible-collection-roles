@@ -5,7 +5,6 @@
 # running molecule must reach the VMs' pod IPs (true for the runner pods).
 molecule_kubevirt_namespace: "{{ lookup('env', 'MOLECULE_KUBEVIRT_NAMESPACE') | default('molecule-vms', true) }}"
 molecule_kubevirt_priority_class: "{{ lookup('env', 'MOLECULE_KUBEVIRT_PRIORITY_CLASS') | default('molecule-ci', true) }}"
-molecule_kubevirt_storage_class: "{{ lookup('env', 'MOLECULE_KUBEVIRT_STORAGE_CLASS') | default('molecule-ci-local', true) }}"
 
 # Several runs share the namespace: CI names carry the workflow run, local names a hash of the
 # scenario's ephemeral directory, which stays the same between create and destroy.

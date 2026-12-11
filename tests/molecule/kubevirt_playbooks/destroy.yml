@@ -12,6 +12,15 @@
         instance_conf: "{{ lookup('file', molecule_instance_config, errors='ignore') | default('[]', true) | from_yaml | default([], true) }}"
 
     # Also by platform name: when create fails part way, the instance config is never written
+    - name: List the instance(s) to destroy
+      ansible.builtin.set_fact:
+        _kubevirt_names: >-
+          {{ (instance_conf | map(attribute='server_name') | list
+              + molecule_yml.platforms | map(attribute='name') | map('lower')
+                | map('regex_replace', '[^a-z0-9-]', '-')
+                | map('regex_replace', '$', molecule_kubevirt_name_suffix) | list) | unique }}
+
+    # Delete all first, then wait: the VMs shut down in parallel
     - name: Destroy molecule instance(s)
       kubernetes.core.k8s:
         api_version: kubevirt.io/v1
@@ -19,12 +28,17 @@
         namespace: "{{ molecule_kubevirt_namespace }}"
         name: "{{ item }}"
         state: absent
+      loop: "{{ _kubevirt_names }}"
+
+    - name: Wait until the instance(s) are gone
+      kubernetes.core.k8s:
+        api_version: kubevirt.io/v1
+        kind: VirtualMachine
+        namespace: "{{ molecule_kubevirt_namespace }}"
+        name: "{{ item }}"
+        state: absent
         wait: true
-      loop: >-
-        {{ (instance_conf | map(attribute='server_name') | list
-            + molecule_yml.platforms | map(attribute='name') | map('lower')
-              | map('regex_replace', '[^a-z0-9-]', '-')
-              | map('regex_replace', '$', molecule_kubevirt_name_suffix) | list) | unique }}
+      loop: "{{ _kubevirt_names }}"
 
     - name: Dump instance config
       ansible.builtin.copy:

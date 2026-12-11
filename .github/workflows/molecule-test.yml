@@ -73,6 +73,8 @@ jobs:
     name: role test (${{ matrix.hook }})
     env:
       MOLECULE_BACKEND: ${{ inputs.backend || 'kubevirt' }}
+      # fewer ssh round trips per task; scenarios can override it (root_password does)
+      ANSIBLE_PIPELINING: "True"
       # only the Hetzner fallback gets the token, never the self-hosted runners
       HCLOUD_TOKEN: ${{ inputs.backend == 'hcloud' && secrets.HCLOUD_TOKEN || '' }}
     strategy:
