@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+{% for key, value in (sysctl_config | combine(sysctl_config_user)).items() %}
+{{ key }}={{ (value | int) if value is boolean else value }}
+{% endfor %}

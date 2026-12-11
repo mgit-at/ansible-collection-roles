@@ -1,0 +1,6 @@
+---
+minor_changes:
+  - base - faster runs, above all without changes. All base packages are installed with one apt task instead of up to five, and the sysctl settings are written as one file and applied with one ``sysctl -p`` instead of one module call per setting.
+breaking_changes:
+  - base - the role now owns the whole ``base_sysctl_file`` (default ``/etc/sysctl.d/90-mgit-ansible-base.conf``) and overwrites other content in it. If you set it to a shared file such as ``/etc/sysctl.conf``, move your own settings to ``sysctl_config_user`` or another file first.
+  - base - the role now fails when a sysctl setting could not be applied, and lists all of them. Settings unknown to the kernel (e.g. ``net.ipv6.*`` with IPv6 disabled at boot) were silently skipped before.
