@@ -22,7 +22,9 @@
     # golden image in the DataSource of the same name (kept up to date by DataImportCrons in
     # the cluster). kubevirt_source, kubevirt_disk, kubevirt_cpu and kubevirt_memory override
     # the defaults. One CPU: the roles barely use a second one, and fewer vCPUs schedule
-    # better on the shared node.
+    # better on the shared node. Ubuntu 26.04 needs 2 GiB: its kernel reserves about 700 MiB for
+    # kexec handover (KHO) when it finds room, and with 1 GiB then runs out of memory unpacking
+    # the initramfs. That depends on the memory layout, so only some boots would fail.
     - name: Build the instance list
       ansible.builtin.set_fact:
         _kubevirt_instances: >-
@@ -32,7 +34,7 @@
                'source': item.kubevirt_source | default(item.image),
                'disk': item.kubevirt_disk | default('10Gi'),
                'cpu': item.kubevirt_cpu | default(1),
-               'memory': item.kubevirt_memory | default('1Gi'),
+               'memory': item.kubevirt_memory | default('2Gi' if item.image == 'ubuntu-26.04' else '1Gi'),
              }] }}
       loop: "{{ molecule_yml.platforms }}"
       loop_control:
