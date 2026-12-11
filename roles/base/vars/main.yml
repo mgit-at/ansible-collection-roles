@@ -63,3 +63,49 @@ base_apt_deb822: >-
   {{ (ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24)
   or (ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 13
   and base_apt_repo_zone != "raspbian") }}
+
+base_packages:
+  - htop
+  - curl
+  - dstat
+  - lsof
+  - ethtool
+  - gawk
+  - psmisc
+  - less
+  - debian-goodies
+  - vim-tiny
+  - screen
+  - mtr-tiny
+  - tcpdump
+  - unp
+  - aptitude
+  - ncurses-term
+  - man-db
+  - manpages
+  - netcat-openbsd
+  - dnsutils
+  - ioping
+  - ripgrep
+  - fd-find
+
+base_packages_distribution: >-
+  {{ (base_packages_ubuntu if ansible_distribution == "Ubuntu" else [])
+  + (base_packages_ubuntu_2404 if ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24 else [])
+  + (base_packages_debian if ansible_distribution == "Debian" and not base_apt_uninstall_broken else [])
+  + (["dua-cli"] if (ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 14)
+  or (ansible_distribution == "Ubuntu" and ansible_distribution_version is version("26.10", ">=")) else []) }}
+
+base_packages_ubuntu:
+  - linux-tools-common # contains cpupower
+  - "linux-tools-generic{{ '-hwe-' + ansible_distribution_version if base_ubuntu_linux_hwe | bool else '' }}"
+  - rng-tools5
+
+base_packages_ubuntu_2404:
+  - cgroup-tools
+
+base_packages_debian:
+  - linux-perf
+  - linux-cpupower
+  - rng-tools5
+  - acl

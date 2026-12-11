@@ -76,84 +76,20 @@
     content: "APT::Install-Recommends \"false\";\n"
     dest: /etc/apt/apt.conf.d/99norecommends
 
-- name: Apt - Install base system tools
-  ansible.builtin.apt:
-    name:
-      - htop
-      - curl
-      - dstat
-      - lsof
-      - ethtool
-      - gawk
-      - psmisc
-      - less
-      - debian-goodies
-      - vim-tiny
-      - screen
-      - mtr-tiny
-      - tcpdump
-      - unp
-      - aptitude
-      - ncurses-term
-      - man-db
-      - manpages
-      - netcat-openbsd
-      - dnsutils
-      - ioping
-      - ripgrep
-      - fd-find
-    state: present
-
-- name: Apt - Install base system tools (ubuntu)
-  ansible.builtin.apt:
-    name:
-      - linux-tools-common ## contains cpupower (see below)
-      - "{% if base_ubuntu_linux_hwe | bool %}linux-tools-generic-hwe-{{ ansible_distribution_version }}{% else %}linux-tools-generic{% endif %}"
-    state: present
-  when: ansible_distribution == "Ubuntu"
-
-- name: Apt - Install rng tools (ubuntu)
-  when: ansible_distribution == "Ubuntu"
-  ansible.builtin.apt:
-    name:
-      - rng-tools5
-    state: present
-
-- name: Apt - (Un)install base system tools (debian)
+- name: Apt - Uninstall base system tools (debian)
   when:
     - ansible_distribution == "Debian"
     - not base_apt_uninstall_broken
-  block:
-    - name: Apt - Uninstall base system tools (debian)
-      ansible.builtin.apt:
-        name:
-          - rngd-rdrand
-          - linux-tools
-        state: absent
-
-    - name: Apt - Install base system tools (debian)
-      ansible.builtin.apt:
-        name:
-          - linux-perf
-          - linux-cpupower
-          - rng-tools5
-          - acl
-        state: present
-
-- name: Apt - Install base system tools ubuntu >= 24.04
-  when: ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24
   ansible.builtin.apt:
     name:
-      - cgroup-tools
-    state: present
+      - rngd-rdrand
+      - linux-tools
+    state: absent
 
-- name: Apt - Install dua (debian >= 14, ubuntu >= 26.10)
-  when: >-
-    ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 14
-    or ansible_distribution == "Ubuntu" and ansible_distribution_version is version('26.10', '>=')
+# One task for all packages: every apt call costs seconds, even without changes
+- name: Apt - Install base system tools
   ansible.builtin.apt:
-    name:
-      - dua-cli
+    name: "{{ base_packages + base_packages_distribution }}"
     state: present
 
 - name: Check base_pcp_mode
@@ -298,18 +234,13 @@
   changed_when: "'Created symlink' in _base_mask_atd.stderr"
 
 ## sysctl
-- name: Change various sysctl-settings, look at the sysctl-vars file for documentation
-  ansible.posix.sysctl:
-    name: "{{ item.key }}"
-    value: "{{ item.value }}"
-    sysctl_set: true
-    state: present
-    reload: true
-    ignoreerrors: true
-    sysctl_file: "{{ base_sysctl_file }}"
-  with_dict: "{{ sysctl_config | combine(sysctl_config_user) }}"
-  loop_control:
-    label: "{{ item.key }} = {{ item.value }}"
+- name: Install the base sysctl-settings, look at the sysctl-vars file for documentation
+  ansible.builtin.template:
+    src: sysctl.conf.j2
+    dest: "{{ base_sysctl_file }}"
+    owner: root
+    group: root
+    mode: "0644"
   tags:
     - sysctl
 
@@ -317,14 +248,20 @@
 # 99-sysctl.conf, after base_sysctl_file, so leftover values would win.
 - name: Remove the base sysctl-settings from /etc/sysctl.conf
   when: base_sysctl_file != "/etc/sysctl.conf"
-  ansible.posix.sysctl:
-    name: "{{ item.key }}"
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    regexp: ^\s*({{ sysctl_config | combine(sysctl_config_user) | map('regex_escape') | join('|') }})\s*=
     state: absent
-    reload: false
-    sysctl_file: /etc/sysctl.conf
-  with_dict: "{{ sysctl_config | combine(sysctl_config_user) }}"
-  loop_control:
-    label: "{{ item.key }}"
+  tags:
+    - sysctl
+
+# On every run, not only when the file changes: also resets values changed at runtime
+- name: Apply the base sysctl-settings
+  ansible.builtin.command: sysctl -p {{ base_sysctl_file | quote }}
+  register: _base_sysctl
+  changed_when: false
+  # stderr lists the settings that could not be applied; Ubuntu's sysctl exits 0 for some of them
+  failed_when: _base_sysctl.rc != 0 or _base_sysctl.stderr | length > 0
   tags:
     - sysctl
 

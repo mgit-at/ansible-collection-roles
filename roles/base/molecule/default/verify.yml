@@ -91,10 +91,9 @@
     - name: Check that all sysctl-settings of the base role survive the reboot
       ansible.builtin.command: sysctl -n {{ item.key }}
       register: _base_sysctl_live
-      # keys unknown to this kernel are skipped, like the role does (ignoreerrors)
       failed_when: >-
-        _base_sysctl_live.rc == 0
-        and (_base_sysctl_live.stdout.split() | join(' ')) != (item.value | string)
+        _base_sysctl_live.rc != 0
+        or (_base_sysctl_live.stdout.split() | join(' ')) != (item.value | string)
       changed_when: false # Read-only command
       with_dict: "{{ sysctl_config | combine(sysctl_config_user | default({})) }}"
       loop_control:
