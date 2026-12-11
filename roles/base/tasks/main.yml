@@ -101,6 +101,17 @@
 
 # dstat is a transitional package for pcp on Ubuntu >= 24.04 and Debian >= 13, which starts
 # collector daemons and timers. pcp-dstat works without them (local context).
+# Masking a unit reloads systemd, which marks a timer that is still running as failed
+- name: Stop the PCP timers before they are masked
+  when:
+    - base_pcp_mode == 'disabled'
+    - (ansible_distribution == "Ubuntu" and (ansible_distribution_major_version | int) >= 24)
+      or (ansible_distribution == "Debian" and (ansible_distribution_major_version | int) >= 13)
+  # the systemd module has no globs, which also match nothing without an error
+  ansible.builtin.command: systemctl stop 'pmlogger*.timer' 'pmie*.timer' 'pmfind*.timer' # noqa command-instead-of-module
+  changed_when: false # the next task reports the change
+  tags: base_pcp
+
 - name: Mask the PCP services pulled in by dstat
   when:
     - base_pcp_mode == 'disabled'
