@@ -1,0 +1,4 @@
+---
+bugfixes:
+  - base - the tasks for ``base_ssh_listen_address`` and ``base_ssh_allow_users`` validated the installed ``sshd_config`` instead of the new one, so an invalid setting was written and sshd could no longer start. The role now fails and leaves the file unchanged.
+  - base - ``base_ssh_allow_users`` was written into a trailing ``Match`` block of ``sshd_config``, or replaced the ``AllowUsers`` line of one, and then did not apply to all users. It is now a global setting, and a line that an older version wrote into a ``Match`` block is removed if it lists the same users. An ``AllowUsers`` line of a ``Match`` block that was replaced has to be restored by hand.

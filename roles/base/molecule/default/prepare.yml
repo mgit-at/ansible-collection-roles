@@ -6,6 +6,14 @@
     - name: Just ping
       ansible.builtin.ping:
 
+    # Global settings must not end up in a trailing Match block or change it
+    - name: Add a trailing Match block with its own AllowUsers
+      ansible.builtin.blockinfile:
+        path: /etc/ssh/sshd_config
+        block: |
+          Match User molecule
+              AllowUsers molecule
+
     # Simulate a host with the previous ethtool-setringmax version (before 0c9185b), whose
     # cleanup must not touch other generators or masks in system-generators
     - name: Create the system-generators directory
