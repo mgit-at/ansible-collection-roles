@@ -58,7 +58,7 @@
     dest: /etc/ssh/sshd_config
     marker: "# {mark} ANSIBLE MANAGED LISTENER BLOCK"
     mode: "0644"
-    validate: echo %s | sshd -t
+    validate: /usr/sbin/sshd -t -f %s
   notify: Restart sshd
   tags:
     - sshd
@@ -70,20 +70,40 @@
     dest: /etc/ssh/sshd_config
     marker: "# {mark} ANSIBLE MANAGED LISTENER BLOCK"
     mode: "0644"
-    validate: echo %s | sshd -t
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+  tags:
+    - sshd
+
+# Without a global AllowUsers line, older versions of this role wrote it into a trailing Match
+# block, where the task below would find it and leave it
+- name: Ssh - remove our AllowUsers line from Match blocks
+  when: base_ssh_allow_users is defined
+  ansible.builtin.replace:
+    after: \nMatch\s
+    regexp: ^{{ _base_ssh_allow_users_line | regex_escape }}\n
+    replace: ""
+    path: /etc/ssh/sshd_config
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  vars:
+    _base_ssh_allow_users_line: AllowUsers {{ base_ssh_allow_users | sort | join(" ") }}
   notify: Restart sshd
   tags:
     - sshd
 
 # TODO: find a better way to configure this
+# regexp and insertbefore: see the password authentication setting
 - name: Ssh - set ssh AllowUsers
   when: base_ssh_allow_users is defined
   ansible.builtin.lineinfile:
-    regexp: ^\s*#?\s*AllowUsers
+    regexp: ^(#\s*)?AllowUsers
     line: AllowUsers {{ base_ssh_allow_users | sort | join(" ") }}
+    insertbefore: ^Match\s
+    firstmatch: true
     dest: /etc/ssh/sshd_config
     mode: "0644"
-    validate: echo %s | sshd -t
+    validate: /usr/sbin/sshd -t -f %s
   notify: Restart sshd
   tags:
     - sshd

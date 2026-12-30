@@ -57,6 +57,38 @@
         'passwordauthentication no' not in _base_sshd_effective.stdout_lines
         or 'kbdinteractiveauthentication no' not in _base_sshd_effective.stdout_lines
         or 'pubkeyauthentication yes' not in _base_sshd_effective.stdout_lines
+    - name: Check that AllowUsers applies globally, not in the trailing Match block
+      ansible.builtin.assert:
+        that: "'allowusers root' in _base_sshd_effective.stdout_lines"
+        quiet: true
+    - name: Read the settings of the Match block
+      ansible.builtin.command: sshd -T -C user=molecule,host=localhost,addr=127.0.0.1
+      register: _base_sshd_match
+      changed_when: false
+      failed_when: >-
+        _base_sshd_match.rc != 0
+        or 'allowusers molecule' not in _base_sshd_match.stdout_lines
+        or 'allowusers root' in _base_sshd_match.stdout_lines
+    - name: Check that an invalid sshd_config is refused
+      block:
+        - name: Set an invalid listen address
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: sshd.yml
+          vars:
+            base_ssh_listen_address: ["127.0.0.1:99999"]
+      rescue:
+        - name: Note that the role failed
+          ansible.builtin.set_fact:
+            _base_sshd_refused: "{{ 'failed to validate' in ansible_failed_result.msg }}"
+      always:
+        - name: Check that the role failed in the validation
+          ansible.builtin.assert:
+            that: _base_sshd_refused | default(false)
+            quiet: true
+    - name: Check that the installed sshd_config is still valid
+      ansible.builtin.command: sshd -t
+      changed_when: false
     - name: Check that atd is masked, installed or not
       ansible.builtin.stat:
         path: /etc/systemd/system/atd.service

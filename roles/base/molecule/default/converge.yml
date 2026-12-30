@@ -2,5 +2,7 @@
 - name: Converge
   hosts: all
   gather_facts: true
+  vars:
+    base_ssh_allow_users: [root]
   roles:
     - role: base
