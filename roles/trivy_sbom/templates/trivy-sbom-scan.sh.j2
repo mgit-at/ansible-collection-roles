@@ -2,28 +2,28 @@
 # {{ ansible_managed }}
 # Host SBOM scan, run by trivy-sbom-scan.service with its cache directory as argument. Writes
 # sbom.cdx.json for the host and app-<name>.cdx.json for each app in /etc/trivy-sbom/apps.
-# Skipped in the host scan:
-# - the cache directory: Trivy imports any *.cdx.json it finds, so the previous SBOM would
-#   bring back everything that has been removed since
-# - image layers, which show up as duplicates without their OS packages
-# - the apps, which get their own SBOM of the release their `current` link points to, or of the
-#   whole directory if it has none
-# Java archives are skipped everywhere: Trivy only reads them with its 1.5 GB Java index.
+# trivy-sbom-paths decides what each scan leaves out. The apps get their own SBOM of the release
+# their `current` link points to, or of the whole directory if it has none.
 set -euo pipefail
 
 cache=$1
-common=(--quiet --offline-scan --cache-dir "$cache/trivy" --format cyclonedx
-  --skip-files '/**/*.jar' --skip-files '/**/*.war' --skip-files '/**/*.ear' --skip-files '/**/*.par')
-skip=(--skip-dirs "$cache" --skip-dirs /var/lib/docker --skip-dirs /var/lib/containerd)
-{% for d in trivy_sbom_skip_dirs %}
-skip+=(--skip-dirs {{ d | quote }})
-{% endfor %}
+plan=$(mktemp -d)
+chmod 0755 "$plan"
+
+# Each scan gets only the rights it needs: the host scan reads every file, an app is scanned as the
+# user its code belongs to, so nothing in it can lead the scan to files of root.
+# shellcheck disable=SC2054
+as_host=(setpriv --bounding-set=-all,+dac_read_search --inh-caps=-all)
+
+scan() {
+  /usr/bin/env HOME=/nonexistent "${@:4}" /usr/bin/trivy rootfs --quiet --offline-scan \
+    --cache-dir "/tmp/trivy-$1" --config "$plan/$1.yaml" --format cyclonedx "$2" > "$3"
+}
 
 # Release builds such as Matomo's ship Composer's installed.php without installed.json, which
 # is all Trivy reads. The packages are taken from it with a regex: the file belongs to the app's
 # user, so it is parsed, never run.
-add_composer_php() {
-  python3 -I - "$1" "$2" <<'EOF'
+cat > "$plan/composer.py" <<'EOF'
 import json, re, sys
 
 out, installed = sys.argv[1:]
@@ -47,43 +47,53 @@ for name, version in packages:
 with open(out, "w") as f:
     json.dump(bom, f)
 EOF
+
+# The service can write its own code here, so whoever takes it over can also change this list.
+mark_self_changing() {
+  python3 -I - "$1" <<'EOF'
+import json, sys
+
+with open(sys.argv[1]) as f:
+    bom = json.load(f)
+bom["metadata"].setdefault("properties", []).append({"name": "mgit:trivy_sbom:changes_itself", "value": "true"})
+with open(sys.argv[1], "w") as f:
+    json.dump(bom, f)
+EOF
 }
 
-names=()
-apps=()
-if [[ -f /etc/trivy-sbom/apps ]]; then
-  while read -r name dir; do
-    if [[ $dir == /* ]]; then
-      names+=("$name")
-      apps+=("$dir")
-    fi
-  done < /etc/trivy-sbom/apps
-fi
+/usr/local/sbin/trivy-sbom-paths --service-users {{ trivy_sbom_service_users | join(',') | quote }} \
+{% for d in trivy_sbom_skip_dirs %}
+  --skip-dir {{ d | quote }} \
+{% endfor %}
+  "$plan" > "$plan/apps"
+
 rm -f "$cache"/app-*.cdx.json
-for app in "${apps[@]}"; do
-  skip+=(--skip-dirs "$app")
-done
+scan host / "$cache/sbom.cdx.json" "${as_host[@]}"
 
-/usr/bin/trivy rootfs "${common[@]}" "${skip[@]}" --output "$cache/sbom.cdx.json" /
-
-for i in "${!apps[@]}"; do
-  app=${apps[i]}
-  live=$app
-  if [[ -L $app/current ]]; then
-    live=$(readlink -e -- "$app/current")
-    # a link out of its own deployment would report some other directory as this app
-    if [[ $live != "$app"/* ]]; then
-      echo "$app/current points outside $app" >&2
-      exit 1
-    fi
-  fi
-  out=$cache/app-${names[i]}.cdx.json
-  /usr/bin/trivy rootfs "${common[@]}" --output "$out" "$live"
-  installed=$live/vendor/composer/installed.php
+scan_app() {
+  local name=$1 live=$2 uid=$3 gid=$4 changes_itself=$5
+  local out=$cache/app-$name.cdx.json installed=$live/vendor/composer/installed.php
+  local as_app=(setpriv --bounding-set=-all --inh-caps=-all --clear-groups --regid="$gid" --reuid="$uid")
+  scan "app-$name" "$live" "$out" timeout 10m "${as_app[@]}" || return
   if [[ -f $installed && ! -f $live/vendor/composer/installed.json ]]; then
-    add_composer_php "$out" "$installed"
+    "${as_app[@]}" head -c 10000000 -- "$installed" > "$plan/installed.php" || return
+    timeout 1m python3 -I "$plan/composer.py" "$out" "$plan/installed.php" || return
   fi
-done
+  if [[ $changes_itself == yes ]]; then
+    mark_self_changing "$out" || return
+  fi
+}
+
+# An app's user can make the scan of the app fail, but not that of the host and of the other apps.
+# The upload reads the list of failed apps and fails at its end.
+: > "$cache/failed"
+while IFS=$'\t' read -r name live uid gid changes_itself; do
+  if [[ $live == - ]] || ! scan_app "$name" "$live" "$uid" "$gid" "$changes_itself"; then
+    echo "no SBOM of the app $name" >&2
+    rm -f "$cache/app-$name.cdx.json"
+    echo "$name" >> "$cache/failed"
+  fi
+done < "$plan/apps"
 
 # readable for the upload, which runs as an unprivileged user
-chmod 0644 "$cache"/*.cdx.json
+chmod 0644 "$cache"/*.cdx.json "$cache/failed"

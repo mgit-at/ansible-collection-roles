@@ -1,0 +1,212 @@
+#!/usr/bin/python3
+"""Decides what trivy-sbom-scan may read, by who can write to a path.
+
+Usage: trivy-sbom-paths [--apps FILE] [--service-users USER,...] [--skip-dir DIR]... OUTDIR
+
+Trivy believes every package and SBOM file it finds, so a file that somebody else than root can
+write could put anything into the host's SBOM. Writes Trivy's config for the host (host.yaml) and
+for each app (app-<name>.yaml) to OUTDIR. Prints one line per app, separated by tabs: name,
+directory to scan, user and group to scan it as, "yes" if the app can change its own code; the directory is "-" if
+the app cannot be scanned.
+Software in skipped directories that nobody declared is reported on stderr.
+"""
+import argparse
+import grp
+import json
+import os
+import pwd
+import re
+import stat
+import sys
+
+# Changed while the system runs, or not installed software of this host.
+RUNTIME_DIRS = {
+    "/dev", "/home", "/media", "/mnt", "/proc", "/root", "/run", "/sys", "/tmp", "/var/backups",
+    "/var/cache", "/var/crash", "/var/lib", "/var/lock", "/var/log", "/var/mail", "/var/run",
+    "/var/spool", "/var/tmp"}
+# Parts of them that are scanned anyway: the package database and system-wide Ruby gems.
+PACKAGE_DIRS = {"/var/lib/dpkg", "/var/lib/gems"}
+# Not searched for undeclared apps: no software of the host itself.
+QUIET_DIRS = {
+    "/dev", "/proc", "/sys", "/var/cache/trivy-sbom", "/var/lib/containerd", "/var/lib/docker"}
+# SBOM files are believed only where installers put them, elsewhere they can describe another system.
+SBOM_DIRS = ("/opt/", "/usr/")
+SBOM_SUFFIXES = (".cdx", ".cdx.json", ".spdx", ".spdx.json")
+# Trivy only reads Java archives with its 1.5 GB Java index.
+JAVA = ["/**/*.jar", "/**/*.war", "/**/*.ear", "/**/*.par"]
+# Signs of an app, by file name only: nothing in a skipped directory is opened.
+APP_SIGNS = (
+    "/vendor/composer/installed.json", "/vendor/composer/installed.php",
+    "/node_modules/.package-lock.json", "/pyvenv.cfg", "/wp-includes/version.php")
+# Entries to look at in one skipped directory. Strangers can fill it.
+LOOK_LIMIT = 200_000
+# Trivy compares every file with every pattern, so more files than this in one directory
+# are skipped with a single pattern.
+FILE_LIMIT = 20
+
+
+def note(text):
+    print(text, file=sys.stderr)
+
+
+def literal(path):
+    """Keeps Trivy from reading a path as a pattern."""
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", path)
+
+
+def group_members():
+    members = {g.gr_gid: set(g.gr_mem) for g in grp.getgrall()}
+    for user in pwd.getpwall():
+        members.setdefault(user.pw_gid, set()).add(user.pw_name)
+    return members
+
+
+MEMBERS = group_members()
+
+
+def user_name(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def closed(st, owner):
+    """Only root and the owner can write. With an ACL the group bits hold the mask."""
+    if st.st_uid not in (0, owner) or st.st_mode & stat.S_IWOTH:
+        return False
+    return (not st.st_mode & stat.S_IWGRP or st.st_gid == 0
+            or MEMBERS.get(st.st_gid, {None}) <= {"root", user_name(owner)})
+
+
+def report(directory):
+    """Reports a skipped directory that seems to hold an app."""
+    left = LOOK_LIMIT
+    for path, dirs, files in os.walk(directory):
+        dirs[:] = [d for d in dirs if os.path.join(path, d) not in QUIET_DIRS]
+        left -= len(dirs) + len(files)
+        if any(os.path.join(path, f).endswith(APP_SIGNS) for f in files):
+            note("%r is not scanned, but %r seems to hold an app: declare it" % (directory, path))
+            return
+        if left < 0:
+            note("%r is not scanned and too big to look for apps" % directory)
+            return
+
+
+def walk(top, owner, skip_dirs, host):
+    """Returns what Trivy skips below top: all that others than root and the owner can write."""
+    dirs, files, todo = [literal(d) for d in skip_dirs], list(JAVA), [top]
+    if not host:
+        files += ["/**/*" + s for s in SBOM_SUFFIXES]
+    while todo:
+        directory = todo.pop()
+        try:
+            entries = sorted(os.scandir(directory), key=lambda e: e.name)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            note("%r is not scanned: %s" % (directory, e.strerror))
+            dirs.append(literal(directory))
+            continue
+        open_files = []
+        for entry in entries:
+            path = entry.path
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # removed meanwhile
+            if stat.S_ISDIR(st.st_mode):
+                if path in skip_dirs:
+                    continue
+                runtime = host and (
+                    path in RUNTIME_DIRS or directory in RUNTIME_DIRS and path not in PACKAGE_DIRS)
+                if host and any(d.startswith(path + "/") for d in PACKAGE_DIRS) and closed(st, owner):
+                    todo.append(path)
+                elif runtime or not closed(st, owner):
+                    dirs.append(literal(path))
+                    if path not in QUIET_DIRS:
+                        report(path)
+                else:
+                    todo.append(path)
+            elif stat.S_ISREG(st.st_mode) and (
+                    not closed(st, owner)
+                    or host and path.endswith(SBOM_SUFFIXES) and not path.startswith(SBOM_DIRS)):
+                open_files.append(literal(path))
+        if len(open_files) > FILE_LIMIT:
+            note("files directly in %r are not scanned, others than root can write many of them" % directory)
+            open_files = [literal(directory.rstrip("/")) + "/*"]
+        files += open_files
+    return dirs, files
+
+
+def live_dir(app):
+    """The release that the `current` link of an app points to, or the app itself without one."""
+    link = os.path.join(app, "current")
+    live = os.path.realpath(link, strict=True) if os.path.islink(link) else app
+    # a link out of its own deployment would report some other directory as this app
+    if live != app and not live.startswith(app + "/"):
+        raise ValueError("%r points outside %r" % (link, app))
+    if not live.isprintable() or not stat.S_ISDIR(os.lstat(live).st_mode):
+        raise ValueError("%r is not a directory that can be scanned" % live)
+    return live
+
+
+def app_user(live):
+    """The first user besides root who owns a part of the path, and so could replace the rest."""
+    path = ""
+    for part in live.strip("/").split("/"):
+        path += "/" + part
+        st = os.lstat(path)
+        if st.st_uid != 0:
+            break
+    return st.st_uid
+
+
+def write_config(outdir, name, dirs, files):
+    # JSON is YAML
+    with open(os.path.join(outdir, name + ".yaml"), "w", encoding="utf-8") as f:
+        json.dump({"scan": {"skip-dirs": dirs, "skip-files": files}}, f)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apps", default="/etc/trivy-sbom/apps")
+    parser.add_argument("--service-users", default="")
+    parser.add_argument("--skip-dir", action="append", default=[])
+    parser.add_argument("outdir")
+    args = parser.parse_args()
+
+    apps = []
+    if os.path.exists(args.apps):
+        with open(args.apps, encoding="utf-8") as f:
+            for line in f:
+                name, _sep, directory = line.rstrip("\n").partition(" ")
+                if directory.startswith("/"):
+                    apps.append((name, os.path.normpath(directory)))
+    skip = {os.path.normpath(d) for d in args.skip_dir}
+
+    write_config(args.outdir, "host", *walk("/", 0, skip | {d for _name, d in apps}, True))
+
+    service_users = set(args.service_users.split(","))
+    for name, directory in apps:
+        try:
+            live = live_dir(directory)
+            uid = app_user(live)
+        except (OSError, ValueError) as e:
+            note(e)
+            print(name, "-", "-", "-", "no", sep="\t")
+            continue
+        changes_itself = user_name(uid) in service_users or not closed(os.lstat(live), uid)
+        # an app that can change its own code is scanned whole: skipping parts would prove nothing
+        dirs, files = ([], JAVA + ["/**/*" + s for s in SBOM_SUFFIXES]) if changes_itself \
+            else walk(live, uid, skip, False)
+        write_config(args.outdir, "app-" + name, dirs, files)
+        try:
+            gid = pwd.getpwuid(uid).pw_gid
+        except KeyError:
+            gid = os.lstat(live).st_gid
+        print(name, live, uid, gid, "yes" if changes_itself else "no", sep="\t")
+
+
+if __name__ == "__main__":
+    main()

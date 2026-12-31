@@ -82,6 +82,14 @@
     group: root
     mode: "0755"
 
+- name: Install the script that decides what to scan
+  ansible.builtin.copy:
+    src: trivy-sbom-paths
+    dest: /usr/local/sbin/trivy-sbom-paths
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Install the image list script
   ansible.builtin.copy:
     src: trivy-sbom-images

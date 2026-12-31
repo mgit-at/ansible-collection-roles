@@ -26,6 +26,30 @@
           - verify_timer.status.UnitFileState == "enabled"
           - verify_timer.status.ActiveState == "active"
 
+    - name: Create directories for planted SBOM files
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /srv/uploads, mode: "1777"}
+        - {path: /opt/vendor, mode: "0755"}
+
+    - name: Plant SBOM files
+      ansible.builtin.copy:
+        content: >-
+          {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": [{"bom-ref": "1",
+          "type": "library", "name": "{{ item.name }}", "version": "1.0.0", "purl": "pkg:npm/{{ item.name }}@1.0.0"}]}
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - {name: verify-uploaded, dest: /srv/uploads/a.cdx.json}
+        - {name: verify-vendor, dest: /opt/vendor/a.cdx.json}
+
     # the scan runs offline: it needs no vulnerability database, only the installed packages
     - name: Run the scan
       ansible.builtin.systemd:
@@ -45,3 +69,11 @@
           - sbom.bomFormat == "CycloneDX"
           - sbom.components | selectattr('type', 'eq', 'operating-system') | list | length == 1
           - sbom.components | selectattr('name', 'eq', 'openssl') | list | length > 0
+
+    - name: Check that only the SBOM file that nobody else could write is in the SBOM
+      vars:
+        sbom: "{{ verify_sbom.content | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - sbom.components | selectattr('name', 'eq', 'verify-vendor') | list | length == 1
+          - sbom.components | selectattr('name', 'eq', 'verify-uploaded') | list | length == 0
