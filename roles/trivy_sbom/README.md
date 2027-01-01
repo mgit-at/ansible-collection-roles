@@ -25,7 +25,7 @@ uploaded, that file could add packages to the host's SBOM. So who can write to a
 | somebody else can write | not scanned |
 | `/home`, `/root`, `/tmp`, `/run`, `/var/lib`, `/var/cache` and other runtime data | not scanned, except the package database and Ruby gems |
 | an app in `trivy_sbom_app_dirs` or `trivy_sbom_plain_apps` | on its own, as the user its code belongs to, without what others than this user can write |
-| an app that can change its own code | on its own and whole; its SBOM has the property `mgit:trivy_sbom:changes_itself`, because whoever takes over the app can change the list |
+| an app that can change its own code | on its own and whole; all components in its SBOM have the property `mgit:trivy_sbom:changes_itself`, because whoever takes over the app can change the list |
 
 An app can change its own code if it belongs to one of `trivy_sbom_service_users` (`www-data`), or
 if others can write to its directory.

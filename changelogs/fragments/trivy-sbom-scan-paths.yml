@@ -4,6 +4,6 @@ security_fixes:
 breaking_changes:
   - trivy_sbom - software in ``/home``, ``/root``, ``/var/lib`` and other runtime directories, and in directories that others than root can write, is no longer in the host's SBOM. Declare it with ``trivy_sbom_app_dirs`` or ``trivy_sbom_plain_apps``. The scan reports what looks like an undeclared app in its journal.
 minor_changes:
-  - trivy_sbom - the SBOM of an app that can change its own code is marked with the property ``mgit:trivy_sbom:changes_itself``, see ``trivy_sbom_service_users``.
+  - trivy_sbom - all components of an app that can change its own code are marked with the property ``mgit:trivy_sbom:changes_itself``, see ``trivy_sbom_service_users``.
 bugfixes:
-  - trivy_sbom - CVEs of the running kernel were missing on Debian hosts without ``linux-libc-dev`` and on those waiting for the reboot into a newer kernel, because Debian lists them under the source package ``linux`` and not under that of the signed image. The image is now reported with that source package if no other package carries it.
+  - trivy_sbom - CVEs of the running kernel were missing on Debian hosts without another package from the source package ``linux``, such as ``linux-perf`` or ``linux-libc-dev``, and on those waiting for the reboot into a newer kernel, because Debian lists them under the source package ``linux`` and not under that of the signed image. The image is now reported with that source package if no other package carries it.

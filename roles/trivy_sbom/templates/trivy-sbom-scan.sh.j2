@@ -48,14 +48,16 @@ with open(out, "w") as f:
     json.dump(bom, f)
 EOF
 
-# The service can write its own code here, so whoever takes it over can also change this list.
+# The service can write its own code here, so whoever takes it over can also change this list. The mark
+# is on every component, because Dependency-Track drops the properties of the SBOM itself.
 mark_self_changing() {
   python3 -I - "$1" <<'EOF'
 import json, sys
 
 with open(sys.argv[1]) as f:
     bom = json.load(f)
-bom["metadata"].setdefault("properties", []).append({"name": "mgit:trivy_sbom:changes_itself", "value": "true"})
+for component in bom.get("components", []):
+    component.setdefault("properties", []).append({"name": "mgit:trivy_sbom:changes_itself", "value": "true"})
 with open(sys.argv[1], "w") as f:
     json.dump(bom, f)
 EOF
