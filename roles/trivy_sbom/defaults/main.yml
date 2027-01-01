@@ -39,6 +39,10 @@ trivy_sbom_plain_apps: []
 # An app's project is named after its directory; this names it after the software in it
 # instead, by directory, e.g. /srv/www: statamic
 trivy_sbom_app_names: {}
+# Users that services run as. An app whose code belongs to one of them can change itself, which is
+# marked in its SBOM.
+trivy_sbom_service_users:
+  - www-data
 
 # name of the host's team and service account
 trivy_sbom_identity: "host-{{ inventory_hostname }}"

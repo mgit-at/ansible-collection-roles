@@ -3,7 +3,7 @@
 # <host>/<app> below the host's
 # collection, next to the projects of its container images. The host team is mapped to these as
 # well, so the host's key reaches its own projects and nothing else. The list of apps is fixed
-# at playbook time: an app deployed later stays in the host scan until the next run.
+# at playbook time: an app deployed later is only reported in the scan's journal until the next run.
 - name: Find the deployed apps
   ansible.builtin.find:
     paths: "{{ trivy_sbom_app_dirs }}"

@@ -3,7 +3,7 @@
 Description=Host SBOM scan with Trivy
 
 # Trivy reads the whole filesystem as root, so it gets no network and a read-only system.
-# What the scan skips is in the script.
+# What the scan skips is decided by trivy-sbom-paths.
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/trivy-sbom-scan %C/trivy-sbom
@@ -17,8 +17,14 @@ PrivateTmp=yes
 PrivateDevices=yes
 # sockets of root services (Docker, systemd, D-Bus) would be a way out of this sandbox
 TemporaryFileSystem=/run:ro
-# root, but with the one capability that reading every file needs
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+# Root, but only with what reading every file needs, and what the script needs to drop rights:
+# Trivy itself runs with CAP_DAC_READ_SEARCH alone, or for an app as the app's user without any.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_SETPCAP
+# An app can fill its own directory with files that take Trivy forever to read.
+TimeoutStartSec=1h
+MemoryMax=2G
+# only that scan fails, not the whole unit
+OOMPolicy=continue
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

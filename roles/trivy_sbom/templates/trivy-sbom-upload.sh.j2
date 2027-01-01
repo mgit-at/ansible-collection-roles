@@ -34,6 +34,17 @@ def other_kernel(component):
     return (src == "linux" or src.startswith("linux-signed")) and component.get("version") != image.get("version")
 
 
+# Debian lists kernel CVEs under the source package linux, not under that of its signed image. They
+# show up on other packages of that source, but those are often missing, or already those of a newer
+# kernel. Then the image has to carry them.
+if image is not None and re.fullmatch(r"linux-signed-(amd64|arm64|i386)", source(image)) and not any(
+        source(c) == "linux" and not other_kernel(c) for c in bom["components"]):
+    version, _sep, revision = image["version"].rpartition("-")
+    values = {"SrcName": "linux", "SrcVersion": version, "SrcRelease": revision}
+    image["properties"] = [
+        p for p in image["properties"] if p["name"].rpartition(":")[2] not in values
+    ] + [{"name": "aquasecurity:trivy:" + k, "value": v} for k, v in values.items()]
+
 dropped = {c["bom-ref"] for c in bom["components"] if other_kernel(c)}
 bom["components"] = [c for c in bom["components"] if c["bom-ref"] not in dropped]
 bom["dependencies"] = [
@@ -89,3 +100,9 @@ for bom in /var/cache/trivy-sbom/app-*.cdx.json; do
     --form "bom=@$bom;filename=bom.json" \
     {{ (trivy_sbom_dt_url ~ '/api/v1/bom') | quote }}
 done
+
+if [ -s /var/cache/trivy-sbom/failed ]; then
+  echo "no SBOM of these apps, see trivy-sbom-scan.service:" >&2
+  cat /var/cache/trivy-sbom/failed >&2
+  exit 1
+fi
