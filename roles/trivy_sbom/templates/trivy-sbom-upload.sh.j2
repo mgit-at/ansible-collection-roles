@@ -19,10 +19,18 @@ def source(component):
     return next((p["value"] for p in component.get("properties", []) if p["name"] == "aquasecurity:trivy:SrcName"), "")
 
 
-# Kernel packages come from the source packages linux (headers, modules, kbuild, compiler, tools)
-# and linux-signed* (the image), all with the kernel's version; the running kernel's version is
-# that of its image package. Not every package of an old kernel has the version in its name
+# The kernel's image has a source package of its own (linux-signed-amd64 on Debian, linux-signed or
+# linux-signed-hwe-6.8 on Ubuntu). CVEs are listed under the one its code comes from (linux,
+# linux-hwe-6.8), which the headers, modules and tools have.
+def code_source(component):
+    return re.sub(r"^linux-signed(-(amd64|arm64|i386)$)?", "linux", source(component))
+
+
+# All packages from these sources have the kernel's version; the running kernel's version is that of
+# its image package. Not every package of an old kernel has the version in its name
 # (linux-kbuild-6.1, linux-compiler-gcc-12-x86 on Debian).
+kernel_sources = {"linux"} | {
+    code_source(c) for c in bom["components"] if re.match(r"linux-(image|modules|headers)-\d", c["name"])}
 image = next((c for c in bom["components"] if c["name"] == "linux-image-" + release), None)
 
 
@@ -30,20 +38,8 @@ def other_kernel(component):
     if image is None:  # e.g. a kernel built here: fall back to the version in the name
         name = component["name"]
         return re.match(r"linux-.*-\d+\.\d+\.\d+", name) and not re.search(re.escape("-" + running) + r"(-|$)", name)
-    src = source(component)
-    return (src == "linux" or src.startswith("linux-signed")) and component.get("version") != image.get("version")
+    return code_source(component) in kernel_sources and component.get("version") != image.get("version")
 
-
-# Debian lists kernel CVEs under the source package linux, not under that of its signed image. They
-# show up on other packages of that source, but those are often missing, or already those of a newer
-# kernel. Then the image has to carry them.
-if image is not None and re.fullmatch(r"linux-signed-(amd64|arm64|i386)", source(image)) and not any(
-        source(c) == "linux" and not other_kernel(c) for c in bom["components"]):
-    version, _sep, revision = image["version"].rpartition("-")
-    values = {"SrcName": "linux", "SrcVersion": version, "SrcRelease": revision}
-    image["properties"] = [
-        p for p in image["properties"] if p["name"].rpartition(":")[2] not in values
-    ] + [{"name": "aquasecurity:trivy:" + k, "value": v} for k, v in values.items()]
 
 dropped = {c["bom-ref"] for c in bom["components"] if other_kernel(c)}
 bom["components"] = [c for c in bom["components"] if c["bom-ref"] not in dropped]
@@ -51,6 +47,17 @@ bom["dependencies"] = [
     dict(d, dependsOn=[r for r in d.get("dependsOn", []) if r not in dropped])
     for d in bom.get("dependencies", []) if d["ref"] not in dropped
 ]
+
+# Every package with the source of the kernel's code would report every kernel CVE. So only the
+# image names that source: it is always there, and it is what runs.
+if image is not None:
+    version, _sep, revision = image["version"].rpartition("-")
+    kernel = {"SrcName": code_source(image), "SrcVersion": version, "SrcRelease": revision}
+    for component in bom["components"]:
+        if code_source(component) in kernel_sources:
+            component["properties"] = [
+                p for p in component["properties"] if p["name"].rpartition(":")[2] not in kernel]
+    image["properties"] += [{"name": "aquasecurity:trivy:" + k, "value": v} for k, v in kernel.items()]
 
 # The images of the running containers become components of the host: Dependency-Track shows what
 # runs here, and the central image scan reads from it which digests to scan.
