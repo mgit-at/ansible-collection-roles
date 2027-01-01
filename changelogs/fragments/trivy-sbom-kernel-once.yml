@@ -1,0 +1,5 @@
+---
+minor_changes:
+  - trivy_sbom - CVEs of the running kernel are now reported on its ``linux-image`` package only. Headers, modules, tools and libraries built from the kernel's source stay in the SBOM, but each of them repeated every kernel CVE.
+bugfixes:
+  - trivy_sbom - packages of kernels other than the running one are now also recognised if their source package has a name of its own, such as ``linux-hwe-6.8`` on Ubuntu.
